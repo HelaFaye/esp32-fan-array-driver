@@ -1,84 +1,96 @@
-# Multi-hub communication and power options
+# Multi-hub communication and power architecture
 
-**Status:** architecture recorded; no inter-hub transport, router firmware or PoE hardware is implemented in the current V1 hub firmware.
+**Status:** I2SPI is the selected wired expansion architecture. The local four-port fan controller is in implementation; the I2SPI host, fan-hub SPI target protocol, selector hardware and Master Router are not implemented or hardware-validated.
 
 ## 1. Governing topology
 
-The original full-size target is:
-- one Master Router containing an ESP32-C5 (5 GHz Wi-Fi 6/UI/network processor) and ESP32-S3 (2.4 GHz ESP-NOW coordinator/master clock); and
-- up to eight fan hubs, each ultimately managing eight fans (64 fans total).
+The product remains modular: four-port V1 fan hubs first, scaling to larger fan arrays by adding hubs rather than extending the local real-time loop.
 
-The first milestone deliberately uses two four-port V1 hubs plus one S3 coordinator. This validates the difficult cross-hub clock/rotor-phase problem on eight fans before scaling to eight-port boards and a 64-fan array.
+The selected wired topology is:
+- one Master Router containing an ESP32-C5 (5 GHz Wi-Fi 6/UI/network processor) and an ESP32-S3 (I2SPI host and master timebase);
+- one I2SPI selection/data fabric from the Router S3 to the fan hubs; and
+- each fan hub remains a local ESP32-S3 controller for four or more PWM fan ports.
 
-Each hub remains locally autonomous: Core 1 controls its own fan PWM, PCNT and tach timestamp feedback. No remote packet, router, USB host or I2SPI transaction is part of the local RPM/phase feedback loop.
+The first scale-out test is two four-port hubs (eight fans) on one I2SPI chain. This proves the selector path, hub SPI protocol, local autonomy and telemetry before moving to more nodes/chains or eight-port hubs.
 
-## 2. Planned Master Router partition
+## 2. Master Router partition
 
 | MCU | Planned role |
 |---|---|
 | ESP32-C5 | 5 GHz Wi-Fi 6 LAN, web UI, REST/WebSocket, MQTT telemetry, OTA/orchestration |
-| ESP32-S3 | Master 64-bit microsecond timebase, 2.4 GHz ESP-NOW sync, hub commands and phase offsets, optional direct USB-C host |
+| ESP32-S3 | I2SPI I2C-selection master, shared SPI host, master 64-bit timebase, hub discovery, setpoint/profile distribution, telemetry collection and optional direct USB-C host |
 
-The handoff specifies an S3↔C5 20 MHz SPI link (C5 master, S3 slave) with SCLK/MOSI/MISO/CS plus request and data-ready GPIOs. C5-to-S3 reset/boot straps are proposed for headless recovery/OTA. This dual-MCU router is future work; it is not part of the current SuperMini hub image.
+The handoff's C5↔S3 link remains a 20 MHz SPI link (C5 master, S3 slave) with SCLK/MOSI/MISO/CS plus request/data-ready GPIOs. C5-to-S3 reset/boot straps remain a recovery/OTA proposal. Neither router MCU participates in the fan hubs' 1 kHz tach/PID loop.
 
-## 3. Wireless: ESP-NOW is the primary planned real-time hub link
+## 3. I2SPI v3 selection plane
 
-ESP-NOW on the ESP32-S3 2.4 GHz radio is the original plan's timing and command plane. Planned rules:
-- keep radio and packet processing on Core 0;
-- disable Wi-Fi power-save for this use case;
-- use a controlled 2.4 GHz channel/bandwidth and a measured PHY configuration;
-- receive and timestamp sync messages on Core 0, never inside the Core 1 PID/tach loop;
-- schedule telemetry in per-hub time slots after a clock model is established.
+The selected expansion plane reuses the [I2SPI v3 reference specification](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/blob/main/docs/I2SPI.md), not a new addressing protocol.
 
-The clock-distribution proposal is PTP-like and two-step: the master sends a follow-up timestamp derived from the previous TX completion callback; each hub timestamps reception; periodic round-robin delay request/response exchanges estimate path delay and offset. A low-bandwidth PI software PLL slews a local synchronized-time mapping rather than stepping the local clock. The handoff proposes 500 ms sync cadence and sub-50 µs inter-hub error as design targets, not measured results.
+The reference design uses:
+- one shared I2C address per chain;
+- an exact three-byte I2C selection/configuration frame;
+- target byte `(node_id << 4) | channel`;
+- node IDs 1–15 and channels 0–15;
+- one-hot selection; and
+- shared SPI SCK/MOSI/MISO with CS framed by the `CS_STROBE` line.
 
-The handoff packet family is:
-- `PKT_SYNC_FOLLOWUP` — sequence, master TX time, active profile;
-- `PKT_DELAY_REQ` / `PKT_DELAY_RESP` — hub identity, sequence, send/receive time;
-- `PKT_ARRAY_CMD` — mode, up to 64 target RPMs and phase offsets; and
-- `PKT_HUB_TELEM` — per-port RPM, phase error, PWM, temperatures and lock state.
+The reference maximum is 240 selected SPI targets per chain (15 × 16). Up to seven whitelisted chain addresses may share one I2C bus, for 1,680 addressable targets. These are protocol address limits, **not a supported fan-count claim**. The reference ATtiny412 selector node has one hardware-gated channel, so one such selector per four-port hub gives 15 hubs / 60 fan channels per chain. Seven such chains on one shared I2C bus gives an addressing ceiling of 105 hubs / 420 fan channels. Higher-channel selector MCUs or external gates can increase targets per node, subject to board design.
 
-These packet types and the clock algorithm still need implementation, versioning, bounds checks, interoperability tests and radio measurement. The original proposal's broadcast path must not be treated as secure merely because a 32-bit array ID is present.
+Several chains sharing one I2C bus require distinct whitelisted addresses and distinct `CS_STROBE` pins. The host must enforce one-hot selection across all chains on that bus. Separate I2C pin sets create independent chains, but still need separate SPI/strobe routing and a measured host/resource budget.
 
-## 4. Pairing, isolation and security requirements
+## 4. Fan-hub endpoint and local feedback
 
-The original handoff explicitly calls out cross-talk between nearby arrays as a safety risk. The implementation plan therefore requires:
-- a unique provisioned array ID, not a fixed public constant;
-- authenticated pairing and per-hub credentials;
-- ESP-NOW LMK encryption for unicast where supported;
-- authenticated broadcast sync/command frames (for example a truncated HMAC-SHA256 tag derived from provisioned key material);
-- monotonic sequence/replay protection, exact payload-length/version checks and CRC/error detection;
-- a pairing window and safe unpaired state; and
-- channel selection/coordination with measured RF conditions.
+**One selected I2SPI channel maps to one fan-hub SPI target.** A hub can manage four local fans in V1; the hub's own ESP32-S3 runs the LEDC/PCNT/GPIO timestamp architecture already in this repository.
 
-Unauthenticated packets must never update the clock PLL, target RPM, phase or operating mode. The simple broadcast prototype in the source handoff is not a deployable security design.
+The selected fan-hub endpoint must:
+- implement an ESP32-S3 SPI-slave interface;
+- keep MISO high-impedance while its chip-select is inactive;
+- expose a versioned fan-hub application protocol;
+- accept only bounded RPM/profile/phase requests, never raw PWM edge streams;
+- return an identity/capability block and lower-rate telemetry; and
+- maintain its own local tach feedback, 1 kHz controller, thermal/fault policy and communications-loss behavior.
 
-## 5. Wired option: I2SPI
+The local controller does not depend on I2SPI polling. High-rate tach timestamps and the inner speed/phase loop remain on the hub. I2SPI is the supervisory command/telemetry plane, not a remote PWM generator.
 
-I2SPI remains an alternate wired path for inter-hub or remote fan endpoint selection/control. The existing SlimeVR I2SPI v3 work and qemu_esp32 selection model are useful foundations, but I2SPI v3 does not define this project's fan command frames, timestamp semantics, target lease, timed commit or common clock.
+### Fan-hub SPI application protocol
 
-A fan-hub I2SPI extension still needs:
-- an explicit hub/node/channel address model;
-- versioned command and telemetry frames;
-- sequence, timeout/lease and stale-command behavior;
-- an electrical bus design that accounts for fan power, motor switching noise, cable length and return current; and
-- a way to align clocks (dedicated sync wire or measured network timing).
+I2SPI v3 defines selection only. It does **not** define fan PWM registers, RPM targets, tach telemetry, command leases, scheduled commits or a shared clock. Those are specified separately in [FAN_HUB_SPI_PROTOCOL.md](FAN_HUB_SPI_PROTOCOL.md).
 
-I2SPI must not be placed inside the fan's local real-time control loop.
+The fan protocol must include identity/capability discovery, protocol version, sequence numbers, request/response status, payload length, CRC, bounded setpoints, telemetry validity, fault state and a finite command lease. Duplicate, stale, malformed or out-of-range requests must not change fan-control state.
 
-## 6. PoE / Ethernet for larger fixed installations
+## 5. Practical capacity and bus limits
 
-PoE is an optional later infrastructure direction, not a built-in SuperMini feature. It would require an external Ethernet interface (for example SPI Ethernet), RJ45 magnetics, a compliant IEEE 802.3 Powered Device front end and suitable isolated power conversion.
+The protocol address ceiling is not the practical system ceiling. The reference I2SPI specification identifies the limiting factors:
 
-Treat Ethernet/PoE as a transport and hub-electronics power option only. Fan motor power still needs its own engineered distribution path, connector, copper, overcurrent protection, ground return and thermal budget. A generic SPI Ethernet module is not automatically PoE-capable. The board pin/bus budget must also account for LEDC, PCNT, I2SPI, SPI Ethernet, USB, sensors and debug.
+1. **Bus time:** all selected targets on a host share one SPI data bus and the host's I2C selection bandwidth. At the reference 400 kHz I2C setting an ARM frame is about 95 µs; the reference sensor workload reaches its practical limit long before all 240 targets are polled at high rate. Fan hubs send low-rate setpoints and telemetry while running their own high-rate control, so the sensor example cannot be reused as a fan-array capacity benchmark. We must benchmark the actual command/telemetry frame sizes, number of hubs and update cadence.
+2. **I2C capacitance:** more nodes and cable increase line capacitance. A full 15-node chain needs stronger pull-ups than the short-chain default; long chains may need lower I2C rate, an active buffer or shorter chains.
+3. **SPI signal integrity:** the reference recommends starting at 4 MHz on cable and measuring before increasing. 8–12 MHz is an expectation for short runs, not a guaranteed rate. All fan hubs share the selected SPI bus.
+4. **Selector-node power:** the I2SPI 3.3 V VBUS powers low-current selector nodes, not fan hubs or fan motors. A 32 AWG flat chain has a constrained current/voltage-drop budget; specify cable gauge/length and selector-node population.
+5. **Fan power:** each hub has a separately designed fan supply, protection, copper, connectors and return path. Fan motor current must never flow through the I2SPI VBUS or its single GND conductor.
 
-## 7. Failure semantics
+The reference's flat 8P8C cable is T568B straight-through. It uses 3.3 V VBUS, GND, SCK, MOSI, MISO, CS_STROBE, SDA and SCL; no pin is available for fan power. The reference design requires 33–47 Ω source termination on SCK/MOSI/CS_STROBE, host-side I2C pull-ups and no hot-plug. The normative specification currently says I2SPI is proven in simulation and compilation, **not yet proven on physical hardware**. We must complete its staged hardware bring-up before treating the bus as production-ready.
 
-1. Local fan control continues if the Master Router, host, Wi-Fi or I2SPI link disappears.
-2. Remote commands are validated and applied only as bounded setpoint/profile changes.
-3. Stale or expired commands cannot persist indefinitely; each hub returns to its local standalone policy.
+## 6. Clock and mechanical phase synchronization
+
+I2SPI v3 does not distribute a master clock or guarantee simultaneous timed application. Its `CS_STROBE` is SPI chip-select framing; it toggles during SPI transactions and **must not be reused as a fan-array synchronization pulse**.
+
+The fan system therefore needs one of two clock mechanisms:
+- **Initial software clock discipline:** timestamped request/response exchanges over the selected SPI endpoints estimate each hub's local-clock offset and uncertainty. The Master Router maintains a synchronized-time mapping and sends future apply times. This must be measured for round-trip asymmetry, scheduling jitter, offset drift and bus contention; it is not assumed to meet the sub-50 µs goal.
+- **Precision option:** a separate, dedicated `FAN_SYNC` hardware edge routed to every hub, captured by hardware on each hub. This is not part of the standard 8-conductor I2SPI v3 pinout, so it requires an additional conductor/cable or a revised, separately reviewed harness. It must remain electrically distinct from `CS_STROBE`.
+
+Use the dedicated sync edge when software timing measurements cannot meet the acoustic phase budget. The current fan phase controller uses local timestamps only; cross-hub phase lock remains future work.
+
+## 7. Wireless and power alternatives
+
+ESP-NOW is retained as an optional wireless management/coordination transport for arrays where a wired harness is impractical. It is not the default wired expansion path. A hub must have a single command authority/lease at a time; wireless messages must not race I2SPI commands. Any wireless deployment still needs authenticated pairing, per-hub credentials, replay protection and measured timing bounds.
+
+PoE/Ethernet is a later fixed-installation option requiring external Ethernet, magnetics, a standards-compliant IEEE 802.3 Powered Device interface and suitable power conversion. PoE powers hub electronics only unless a separate fan-power distribution design is engineered. A generic SPI Ethernet module is not automatically PoE-capable.
+
+## 8. Failure semantics
+
+1. Local fan control continues if the Master Router, I2SPI chain, C5, USB host or wireless link disappears.
+2. A hub accepts only validated, versioned, bounded commands with a finite lease.
+3. When the lease expires, the hub returns to its locally stored standalone cooling policy; it does not stop the fans or wait for the router.
 4. Local thermal/fault limits override all remote speed, phase and acoustic requests.
-5. A hub cannot use a remote tach measurement as a substitute for its own tach feedback.
-6. Matching RPM targets does not establish rotor phase lock. A synchronized timebase and per-fan phase loop are both required.
-
-The current firmware implements none of the ESP-NOW, PLL, C5↔S3 SPI, pairing/HMAC, I2SPI, Ethernet or PoE paths. Those remain explicit future milestones.
+5. A hub never substitutes remote tach data for its own tach feedback.
+6. Matching RPM targets does not establish rotor phase lock; cross-hub acoustic control requires measured clock alignment and the per-fan phase loop.

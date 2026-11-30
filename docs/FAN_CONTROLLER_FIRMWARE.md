@@ -8,10 +8,10 @@
 ## 1. Real-time partition
 
 The original plan separates the two ESP32-S3 cores:
-- Core 0 is reserved for future Wi-Fi/ESP-NOW, clock discipline, USB-C commands, NVS fan curves and temperature/sensor housekeeping.
+- Core 0 is reserved for the future fan-hub SPI-slave protocol, USB-C commands, I2SPI command leases, NVS fan curves and temperature/sensor housekeeping.
 - Core 1 runs the real-time fan controller and tach edge processing.
 
-The current application pins its controller task to Core 1. The GPIO interrupt service is installed from that task so its interrupt service is allocated to the same core during initialization. Core 0 currently idles; radio, USB application protocol, NVS curves and sensors are future work.
+The current application pins its controller task to Core 1. The GPIO interrupt service is installed from that task so its interrupt service is allocated to the same core during initialization. Core 0 currently idles; the future fan-hub SPI-slave protocol and host/curve/sensor work belong there.
 
 The intended controller period is 1 ms (1 kHz). `sdkconfig.defaults` requests a 1 kHz FreeRTOS tick; the application uses `vTaskDelayUntil`. This is the scheduling target, not a measured worst-case execution/jitter guarantee. Core affinity and hardware offload reduce contention but do not prove zero interrupt latency.
 
@@ -94,17 +94,20 @@ The initial profile still needs:
 ## 7. Not yet implemented
 
 The current firmware increment does not yet implement:
-- Core 0 ESP-NOW radio configuration, sync/command packet handlers or software clock PLL;
-- master S3 coordinator and ESP32-C5 5 GHz network/UI co-processor;
-- authenticated pairing, array IDs, LMK/HMAC, sequence/replay checks or RF channel coordination;
+- Core 0 fan-hub SPI-slave protocol and request/response codec;
+- Master Router S3 I2SPI I2C-selection + SPI-host transport and ESP32-C5 5 GHz network/UI co-processor;
+- selector-node firmware/hardware and multi-chain address/one-hot management;
+- I2SPI fan-hub application protocol, finite command leases, hub discovery and clock-offset exchange;
+- dedicated FAN_SYNC hardware line for precision cross-hub phase alignment;
+- optional ESP-NOW management/coordination transport for wireless deployments;
 - USB-C CDC/WebHID command protocol;
 - NVS curve storage, TMP102/NTC acquisition or standalone temperature-curve failover;
 - acoustic dithering, MIDI voice allocation, motor-coil PWM and audio/cooling arbitration;
-- eight-port V2 hardware, 64-fan operation or PoE/I2SPI inter-hub communication; and
+- eight-port V2 hardware, 64-fan operation or PoE/Ethernet; and
 - physical fan, phase-lock, current, EMC, thermal or acoustic validation.
 
 ## 8. Verification boundary
 
 Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, multiple-interval stable-RPM qualification, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, phase correction direction, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
 
-The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on output GPIO. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, the fan buffer, tach edges, phase convergence, fan response or acoustic results.
+The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on output GPIO. Its I2SPI selection model also does not yet expose a fan-hub SPI application endpoint. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, fan-hub SPI commands, the fan buffer, tach edges, phase convergence, fan response or acoustic results.

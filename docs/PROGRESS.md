@@ -26,7 +26,7 @@ The first scaffold used an optional MCPWM-based output/capture experiment. That 
 - The timestamp ISR applies a separate 2,000 µs minimum edge interval by default (the original handoff's 15,000 RPM guard at 2 PPR).
 - Edge indices advance even if the bounded timestamp queue drops a record, allowing RPM estimation to account for missing timestamps.
 - The real-time fan task is pinned to Core 1 and requests a 1 kHz update interval.
-- Core 0 is reserved for planned ESP-NOW/clock/USB/sensor protocol work.
+- Core 0 is reserved for the planned fan-hub SPI-slave protocol, USB/sensor housekeeping and local curve/lease handling.
 - The portable controller includes per-fan speed PI, startup delay/boost, two-interval stable-RPM qualification and hold timing, optional mechanical phase correction, anti-windup, duty slew, tach timeout/recovery and control-task watchdog.
 - Phase correction defaults disabled and requires a characterized phase gain. The code constrains the target phase to the half-blade-pitch range for the configured blade count. Positive phase error denotes a late/lagging tach edge and increases speed request; negative denotes early/leading and decreases it. A native regression test covers both directions.
 - Kconfig output/control gates default off. Missing tuning values do not fall back to arbitrary runtime constants.
@@ -46,21 +46,21 @@ The previous MCPWM capture/PWM implementation is not used by the V1 application.
 | Core 1 GPIO ISR + 1 kHz control task | Integrated | Current ESP-IDF/QEMU verification pending |
 | SuperMini GPIO carrier profile | Proposed | GPIO4–7 PWM, GPIO8–11 tach; exact board clone/continuity not verified |
 | 12 V carrier, PD, buffers and per-port protection | Not implemented | Hardware/BOM/electrical review required |
-| Core 0 ESP-NOW and clock PLL | Not implemented | Full handoff protocol remains future work |
+| Fan-hub SPI-slave endpoint | Not implemented | Protocol draft v0.1 exists; byte-level layout and ESP-IDF SPI-slave endpoint remain future work |
 | USB-C host command protocol, NVS curves and sensors | Not implemented | Standalone curve failover remains future work |
-| C5+S3 Master Router and 64-fan orchestration | Not implemented | Two four-port hubs are the first scale test |
-| I2SPI / Ethernet / PoE | Architecture only | No hub transport, Ethernet or PoE driver |
+| I2SPI Master Router and multi-hub fabric | Architecture adopted; not implemented | Two four-port hubs are the first scale test; selector nodes and fan-hub SPI target protocol are pending |
+| Ethernet / PoE | Architecture only | No Ethernet or PoE driver; I2SPI is now the selected wired expansion path |
 
 ## Full-system next milestones
 
 1. Finish strict native and ESP-IDF/QEMU CI on the latest code commit.
 2. Freeze the exact SuperMini board revision, GPIO and electrical carrier.
 3. Validate four identical fans on one hub: 25 kHz PWM, 10-bit duty, two-PPR tach, startup, PI stability and fault injection.
-4. Add Core 0 ESP-NOW command/sync handling and two-step clock synchronization against a separate S3 master.
-5. Add array pairing, authentication, sequence/replay protection and loss-of-master standalone behavior.
-6. Add USB-C command protocol, NVS fan curves and TMP102/NTC temperature acquisition.
-7. Build the S3 coordinator + C5 network/UI master and test two four-port hubs.
-8. Measure cross-hub clock offset/jitter and actual blade-pass spectral changes; only then consider scaling to eight-port hubs and 64 channels.
+4. Freeze the fan-hub SPI application protocol and implement the ESP32-S3 SPI-slave endpoint on Core 0.
+5. Implement the Master Router S3 I2SPI I2C-selection + SPI-host path and validate one selector node / one hub.
+6. Add command leases, standalone NVS curves and local TMP102/NTC temperature inputs.
+7. Build the S3+C5 Master Router and validate two four-port hubs on one I2SPI chain; measure bus utilization and clock offset.
+8. Add a dedicated FAN_SYNC conductor if software clock discipline does not meet the acoustic phase budget; only then scale toward 64 channels.
 
 ## Verification and safety limits
 

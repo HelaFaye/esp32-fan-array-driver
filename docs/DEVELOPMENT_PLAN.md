@@ -6,8 +6,8 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 
 ## Product topology from the original handoff
 
-- Final target: one dual-MCU Master Router (ESP32-C5 for 5 GHz Wi-Fi 6/UI/network and ESP32-S3 for master clock/2.4 GHz ESP-NOW/USB) plus up to eight fan hubs, each eventually handling eight 4-pin fans.
-- First hardware milestone: a four-port V1 fan hub. Two four-port hubs plus one S3 master provide an eight-fan testbed for ESP-NOW timing and rotor-phase validation.
+- Final target: one dual-MCU Master Router (ESP32-C5 for 5 GHz Wi-Fi 6/UI/network and ESP32-S3 for I2SPI host/master clock) plus modular fan hubs.
+- First scale-out milestone: two four-port V1 hubs (eight fans) selected over one I2SPI chain. The wired I2SPI fabric is the primary expansion path for larger arrays; ESP-NOW is optional when a wired harness is not practical.
 - Current dev target: ESP32-S3 SuperMini on a carrier board. The SuperMini itself does not provide the 12 V fan rail, open-drain fan PWM buffers or per-port current protection.
 
 ## Firmware milestones
@@ -18,13 +18,13 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 | M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed on integrated commit | Tests for RPM, repeated stable-RPM startup/recovery qualification, stagger/off, PI, anti-windup, phase wrap and correction direction, timeout/recovery and watchdog |
 | M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Implemented in source; ESP-IDF/QEMU CI pending | Build, outputs-disabled QEMU boot and hardware waveform/tach test |
 | M6.3 | SuperMini + four-port carrier electrical profile | Proposed pin map documented; exact board/carrier pending | Confirm GPIO4–7/8–11 on exact board; 25 kHz buffer; 3.3 V tach conditioning; PD and fan power validation |
-| M6.4 | Hub Core 0 ESP-NOW and local clock PLL | Not started | Follow-up/delay protocol, bounded offset/drift/jitter and stale/outlier handling |
-| M6.5 | Authenticated array pairing and hub command protocol | Not started | Array ID, LMK/HMAC plan, monotonic sequence/replay checks, versioned packet bounds |
-| M6.6 | Standalone host/curve/temperature functions | Not started | USB CDC/WebHID protocol, NVS curves, TMP102/NTC, master-loss standalone curve |
-| M6.7 | Master Router S3+C5 | Not started | 20 MHz S3-slave/C5-master SPI plus req/ready signals; 5 GHz UI/network isolated from real-time control |
-| M6.8 | Two-hub acoustic synchronization | Not started | <50 µs target tested with captures across two hubs, then RPM/phase and spectral A/B bench evidence |
-| M6.9 | Eight-port hubs / 64-fan scale | Later | High-current V2 carrier, 8-channel electrical validation, eight-hub RF/telemetry scale test |
-| M6.X | I2SPI wired option and PoE/Ethernet carrier | Architecture option only | Fan-specific I2SPI protocol; PoE PD/isolated power and power-distribution validation |
+| M6.4 | Fan-hub SPI target protocol and Core 0 SPI-slave endpoint | Draft v0.1 documented; not implemented | Versioned frames, CRC, sequence, bounded commands, telemetry, leases and timestamp exchange |
+| M6.5 | I2SPI host, selector nodes and Master Router S3 transport | Architecture adopted; not implemented | v3 I2C selection, SPI target selection, node identity, one-hot MISO and multi-chain tests |
+| M6.6 | Hub clock discipline and optional FAN_SYNC hardware line | Not started | Timestamp exchange, uncertainty bounds, future commits, and separate sync edge if required |
+| M6.7 | Standalone host/curve/temperature functions | Not started | USB CDC/WebHID protocol, NVS curves, TMP102/NTC, I2SPI lease-expiry standalone curve |
+| M6.8 | Master Router S3+C5 and two-hub I2SPI validation | Not started | 20 MHz S3-slave/C5-master SPI plus req/ready signals; two hubs on one chain; measured command and telemetry budgets |
+| M6.9 | Cross-hub phase/acoustic synchronization and array scaling | Not started | <50 µs target measured across hubs; two-chain test; only then scale toward 64 channels |
+| M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or PoE PD/isolated power and separate fan-power distribution |
 
 ## V1 real-time controller contract
 
@@ -40,9 +40,9 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 
 ## Inter-hub and power architecture
 
-ESP-NOW is the primary planned 2.4 GHz coordination path. The S3 master uses a two-step sync timestamp and round-robin delay measurement to discipline the hub local time; 500 ms sync and less-than-50-µs inter-hub offset are design targets requiring real measurement. Array pairing and authenticated command handling must be added before open-air multi-array use.
+I2SPI v3 is the primary wired expansion path. One selected SPI target represents one local fan hub; the fan-hub-specific SPI application protocol carries setpoints, profiles, telemetry, sequence/CRC and finite command leases. The hub's local 1 kHz controller remains autonomous. I2SPI v3 selection, fan-hub SPI messages and physical phase synchronization are separate layers.
 
-I2SPI remains an alternate wired selector/control path; it needs a fan-specific command, timestamp/lease and clock extension. PoE is a later fixed-installation option using external Ethernet and a compliant PD front end. Neither transport may enter the local fan feedback loop.
+The Master Router S3 hosts I2C selection and SPI data; C5 remains the 5 GHz UI/network processor. Precision cross-hub phase alignment may require a dedicated FAN_SYNC line because I2SPI CS_STROBE is SPI transaction framing, not a global sync edge. ESP-NOW is an optional alternate for wireless installations, not the primary wired expansion fabric. PoE is a later fixed-installation option using external Ethernet and a compliant PD front end.
 
 ## CI and verification gates
 
@@ -54,4 +54,4 @@ I2SPI remains an alternate wired selector/control path; it needs a fan-specific 
 
 ## Deferred work
 
-Wi-Fi/ESP-NOW, software PLL, authenticated pairing, Master Router, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, I2SPI command layer, Ethernet/PoE, hardware fault cutoff, acoustic measurements and 8-port/64-fan scale are not part of the current V1 controller integration commit.
+I2SPI host/selector firmware, fan-hub SPI target codec, generic fan-hub QEMU model, clock discipline/FAN_SYNC, Master Router C5+S3, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, optional ESP-NOW, Ethernet/PoE, hardware fault cutoff, acoustic measurements and 8-port/64-fan scale are not part of the current V1 controller integration commit.
