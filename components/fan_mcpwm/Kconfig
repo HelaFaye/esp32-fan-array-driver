@@ -49,6 +49,20 @@ config FAN_PWM_SYNC_GPIO
         A reviewed output-capable GPIO used with MCPWM GPIO sync loopback.
         It must not conflict with strapping, USB, flash, PSRAM, or fan outputs.
 
+config FAN_PWM_INVERT_OUTPUT
+    bool "Invert generated PWM logic"
+    default n
+    depends on FAN_PWM_OUTPUT_ENABLE
+    help
+        Select only after verifying the external fan-interface polarity.
+
+config FAN_PWM_OPEN_DRAIN
+    bool "Use open-drain MCPWM GPIO output"
+    default n
+    depends on FAN_PWM_OUTPUT_ENABLE
+    help
+        Select only when required by the reviewed external output stage.
+
 config FAN_PWM_GPIO_0
     int "Fan 0 PWM output GPIO"
     range -1 48
