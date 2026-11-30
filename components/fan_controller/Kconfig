@@ -1,0 +1,131 @@
+menu "Fan array local RPM controller"
+config FAN_CONTROLLER_ENABLE
+ bool "Enable local four-channel RPM control task"
+ depends on FAN_PWM_OUTPUT_ENABLE && FAN_TACH_ENABLE
+ default n
+config FAN_CONTROLLER_MAXIMUM_RPM
+ int "Characterized maximum RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_MINIMUM_STABLE_RPM
+ int "Characterized minimum stable RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TACH_PULSES_PER_REVOLUTION
+ int "Tach pulses per revolution"
+ range 0 32
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TARGET_RPM_0
+ int "Fan 0 target RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_DELAY_MS_0
+ int "Fan 0 target activation delay (ms)"
+ range 0 60000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TARGET_RPM_1
+ int "Fan 1 target RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_DELAY_MS_1
+ int "Fan 1 target activation delay (ms)"
+ range 0 60000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TARGET_RPM_2
+ int "Fan 2 target RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_DELAY_MS_2
+ int "Fan 2 target activation delay (ms)"
+ range 0 60000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TARGET_RPM_3
+ int "Fan 3 target RPM"
+ range 0 100000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_DELAY_MS_3
+ int "Fan 3 target activation delay (ms)"
+ range 0 60000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_DUTY_BP
+ int "Characterized startup boost duty (basis points)"
+ range 0 9999
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_MINIMUM_RUNNING_DUTY_BP
+ int "Characterized minimum running duty (basis points)"
+ range 0 9999
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_FEED_FORWARD_DUTY_BP
+ int "Feed-forward duty (basis points)"
+ range 0 9999
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_FAIL_SAFE_DUTY_BP
+ int "Reviewed tach/watchdog fallback duty (basis points)"
+ range 0 9999
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_KP
+ int "Proportional gain"
+ range 0 1000000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_KI
+ int "Integral gain"
+ range 0 1000000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_INTEGRAL_LIMIT_BP
+ int "Integral clamp (basis points)"
+ range 0 9999
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_MAX_DUTY_SLEW_BP_PER_S
+ int "Maximum duty slew (basis points per second)"
+ range 0 1000000
+ default 0
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_UPDATE_INTERVAL_MS
+ int "Controller update interval (ms)"
+ range 5 1000
+ default 50
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_HOLD_MS
+ int "Startup qualification hold (ms)"
+ range 0 10000
+ default 200
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_STARTUP_TIMEOUT_MS
+ int "Startup timeout (ms)"
+ range 1 60000
+ default 1500
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TACH_TIMEOUT_MS
+ int "Tach edge timeout (ms)"
+ range 1 60000
+ default 250
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_WATCHDOG_TIMEOUT_MS
+ int "Control update-gap watchdog (ms)"
+ range 1 60000
+ default 500
+ depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_RECOVERY_HOLD_MS
+ int "Tach recovery qualification hold (ms)"
+ range 0 10000
+ default 50
+ depends on FAN_CONTROLLER_ENABLE
+endmenu
