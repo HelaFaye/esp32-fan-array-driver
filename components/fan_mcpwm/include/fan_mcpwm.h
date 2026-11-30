@@ -28,6 +28,9 @@ esp_err_t fan_mcpwm_init(void);
  */
 esp_err_t fan_mcpwm_apply(const fan_pwm_profile_t *profiles, uint8_t channel_count);
 
+/* Duty-only update; each comparator commits on its timer's next zero event. */
+esp_err_t fan_mcpwm_apply_duties(const uint16_t *duty_bp, uint8_t channel_count);
+
 #ifdef __cplusplus
 }
 #endif
