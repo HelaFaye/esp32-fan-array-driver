@@ -1,39 +1,32 @@
-# Validation plan and claim boundaries
+# Validation plan
 
-## Software verification
+## Current software tests
 
-| Layer | Test | What success establishes |
+| Test layer | Verification | Claim allowed |
 |---|---|---|
-| Codec C unit tests | COBS, CRC known vector, length checks, round trips, corrupted frames | C implementation conforms to the defined byte format for tested cases |
-| Independent Python model | Python codec and node-state tests | Independent peer/model behavior and deterministic watchdog transitions |
-| Firmware build | ESP-IDF 5.5.6, ESP32-S3 target | Application compiles against the pinned SDK |
-| QEMU integration | Boot actual ESP32-S3 firmware; exchange frames over UART1 with Python peer | Firmware startup, UART byte transport, framing, sequence correlation, heartbeat/status response handling, malformed-frame rejection, timeout reporting |
-| Physical characterization | Logic analyzer, scope, tach measurement, power instrumentation | Only this layer can validate electrical waveforms and actual fan behavior |
+| Native C timing tests | Phase fractions, 3/4-channel staggering, PWM tick conversion, event ordering/capacity, MIDI frequency and blade-pass estimate | Deterministic portable timing math for tested inputs |
+| ESP-IDF build | ESP32-S3 firmware against ESP-IDF 5.5.6 | Firmware build compatibility |
+| qemu_esp32 boot smoke test | Real ESP32-S3 image boots and logs hub readiness | CPU/boot/log path works in the pinned emulator |
+| qemu_esp32 I2SPI qtests | Existing I2SPI selection model tests | The emulator's selection-plane model behaves as those qtests specify |
+| MCPWM QEMU work (planned) | PWM edges and phase measured in VCD | Only after MCPWM model and its qtests exist |
+| Hardware tests | Logic analyzer, tachometer, oscilloscope, current/power analyzer, microphone/spectrum analysis | Physical PWM phase, fan response, acoustic playback, safety behavior |
 
-## QEMU integration details
+## QEMU limits
 
-The QEMU check uses the esp32s3-supermini board and connects the emulated UART1 chardev to qemu/check.py. The Python peer implements a virtual fan node independently from the C firmware codec. The check verifies:
+The pinned qemu_esp32 revision includes an I2SPI selection model and an I2SPI qtest suite for ICM-45686 sensor chains. It does not yet model MCPWM output waveforms. The S3 board documentation also records LEDC register writes but no LEDC waveform on GPIO. Therefore the current emulator can boot the hub firmware and exercise existing digital peripherals, but cannot certify PWM phase, duty edge placement, fan response, or acoustic output.
 
-- the firmware boots and announces protocol v1 readiness;
-- PING, HEARTBEAT, and GET_STATUS frames are emitted and decoded by the peer;
-- the peer returns PONG, HEARTBEAT_ACK, and STATUS frames;
-- the firmware logs matched replies and decoded capability/status fields;
-- a deliberately corrupted response is rejected;
-- a missing valid PONG leads to a bounded timeout report.
+The next emulator work item is an ESP32-S3 MCPWM model that exposes timer, operator, comparator, generator, GPIO routing, sync, and capture behavior sufficiently for firmware integration. The model must be checked against ESP-IDF register/API behavior and qtests, then validated against real captures.
 
-The QEMU board model is not an analog fan or an RS-485 transceiver. UART chardev exchange does not establish physical bus direction timing, line bias, termination, common-mode tolerance, EMC behavior, or cable limits.
+## Hardware gates
 
-The pinned QEMU documentation also records that LEDC waveform output is not yet implemented on GPIO. No PWM output timing claim is made by this milestone.
+1. Record exact ESP32-S3 board/module revision, GPIO routing, strapping pins, and peripheral conflicts.
+2. Confirm which MCPWM timers/groups and sync sources can drive all four channels with the required phase relationship; measure cross-group synchronization if used.
+3. Verify fan PWM electrical interface, frequency range, polarity, pull-up/open-drain requirements, tach output type, pulse count per revolution, startup behavior, and safe operating limits from the exact fan datasheets.
+4. Validate any fan output transistor/buffer, protection, ground return, and isolation.
+5. Measure PWM frequency/duty/phase across all channels simultaneously.
+6. Measure tach RPM against an independent optical tachometer over the full operating range.
+7. Measure acoustic spectrum and note response; generate a per-fan calibrated MIDI map.
+8. Prove fan-local response to hub reset, host loss, tach loss, and over-temperature with fan power/current limited during bring-up.
+9. Run simultaneous audio/cooling tests and prove thermal override always wins.
 
-## Hardware gates before connecting fans
-
-1. Identify the exact ESP32-S3 SuperMini board revision and produce a checked pin/resource map.
-2. Select node MCU and transceiver; verify the transceiver's logic levels and failsafe behavior.
-3. Design and review bus topology, termination, bias, connector pinout, cable, protection, and ground reference.
-4. Verify fan connector pinout, PWM frequency/polarity/electrical interface, tach output type/pull-up, and supply envelope from the exact manufacturer documentation.
-5. Define each fan's startup, minimum stable duty, stall threshold, and safe communications-loss behavior from datasheet evidence and bench measurements.
-6. Test PWM and tach waveforms with a logic analyzer/oscilloscope; test node reset and bus-loss behavior with fans disconnected before applying motor power.
-7. Validate current limiting, overcurrent protection, fusing, thermal behavior, and fault isolation.
-8. Run long-duration tests and compare telemetry against independent instruments.
-
-Do not connect a fan array or make cooling-safety claims based solely on software tests or QEMU.
+No fan hardware should be connected based solely on the software scaffold or QEMU results.
