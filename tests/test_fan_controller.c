@@ -37,7 +37,12 @@ static void test_startup_stagger_and_rpm(void)
     CHECK(fan_controller_observe_tach_edge(&f, 100u, 210000u) == 1, "first tach edge accepted");
     CHECK(fan_controller_observe_tach_edge(&f, 102u, 235000u) == 1, "tach interval accepted");
     CHECK(f.measured_rpm_valid && f.measured_rpm == 2400u, "tach interval converted to RPM");
-    CHECK(fan_controller_step(&f, 301000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING, "startup hold completes");
+    CHECK(fan_controller_step(&f, 301000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_STARTING,
+          "qualification hold starts only after stable RPM is detected");
+    CHECK(fan_controller_step(&f, 336000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_RUNNING,
+          "startup stable-RPM hold completes");
 }
 
 static void test_zero_target_and_invalid_config(void)
@@ -137,8 +142,12 @@ static void test_tach_timeout_recovery_and_watchdog(void)
     CHECK(fan_controller_step(&f, 420000u, &o) == 0 && o.status == FAN_CONTROLLER_RECOVERING,
           "recovery boost entered");
     CHECK(fan_controller_observe_tach_edge(&f, 12u, 435000u) == 1, "recovery interval accepted");
-    CHECK(fan_controller_step(&f, 500000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING,
-          "recovery hold completed");
+    CHECK(fan_controller_step(&f, 470000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_RECOVERING,
+          "recovery qualification starts after stable RPM is detected");
+    CHECK(fan_controller_step(&f, 500000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_RUNNING,
+          "recovery stable-RPM hold completed");
     CHECK(fan_controller_init(&f, &c, 0u) == 0, "watchdog controller initializes");
     CHECK(fan_controller_step(&f, 50000u, &o) == 0, "normal step");
     CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,

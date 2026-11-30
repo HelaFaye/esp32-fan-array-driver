@@ -154,6 +154,8 @@ int fan_controller_observe_tach_edge(
         controller->have_tach_baseline = true;
         controller->measured_rpm_valid = false;
         controller->phase_error_valid = false;
+        controller->have_spinup_detection = false;
+        controller->spinup_detected_time_us = 0u;
         controller->recovery_started_time_us = observed_time_us;
         controller->status = FAN_CONTROLLER_RECOVERING;
         return 1;
@@ -201,11 +203,19 @@ int fan_controller_observe_tach_edge(
 
     update_phase_error(controller, observed_time_us);
 
-    if (controller->status == FAN_CONTROLLER_STARTING &&
-        controller->measured_rpm >= controller->config.minimum_stable_rpm &&
-        !controller->have_spinup_detection) {
-        controller->spinup_detected_time_us = observed_time_us;
-        controller->have_spinup_detection = true;
+    if (controller->status == FAN_CONTROLLER_STARTING ||
+        controller->status == FAN_CONTROLLER_RECOVERING) {
+        if (controller->measured_rpm >=
+            controller->config.minimum_stable_rpm) {
+            if (!controller->have_spinup_detection) {
+                controller->spinup_detected_time_us = observed_time_us;
+                controller->have_spinup_detection = true;
+            }
+        } else {
+            /* Restart qualification if measured speed drops below the floor. */
+            controller->have_spinup_detection = false;
+            controller->spinup_detected_time_us = 0u;
+        }
     }
 
     return 1;
@@ -412,7 +422,8 @@ int fan_controller_step(
             controller->measured_rpm_valid &&
             controller->measured_rpm >=
                 controller->config.minimum_stable_rpm &&
-            now_us - controller->recovery_started_time_us >=
+            controller->have_spinup_detection &&
+            now_us - controller->spinup_detected_time_us >=
                 controller->config.recovery_hold_us;
 
         if (recovered) {
@@ -438,7 +449,7 @@ int fan_controller_step(
             controller->measured_rpm >=
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
-            activation_elapsed_us >=
+            now_us - controller->spinup_detected_time_us >=
                 controller->config.startup_hold_us;
 
         if (started) {
