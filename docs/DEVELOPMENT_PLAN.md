@@ -15,7 +15,7 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 | Stage | Scope | Status | Exit criteria |
 |---|---|---|---|
 | M6.0 | Baseline, ESP-IDF 5.5.6, qemu_esp32 boot path | Baseline passed | Reproducible CI and pinned emulator |
-| M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed on integrated commit | Tests for RPM, startup/stagger/off, PI, anti-windup, phase wrap, timeout/recovery and watchdog |
+| M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed on integrated commit | Tests for RPM, repeated stable-RPM startup/recovery qualification, stagger/off, PI, anti-windup, phase wrap and correction direction, timeout/recovery and watchdog |
 | M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Implemented in source; ESP-IDF/QEMU CI pending | Build, outputs-disabled QEMU boot and hardware waveform/tach test |
 | M6.3 | SuperMini + four-port carrier electrical profile | Proposed pin map documented; exact board/carrier pending | Confirm GPIO4–7/8–11 on exact board; 25 kHz buffer; 3.3 V tach conditioning; PD and fan power validation |
 | M6.4 | Hub Core 0 ESP-NOW and local clock PLL | Not started | Follow-up/delay protocol, bounded offset/drift/jitter and stale/outlier handling |
@@ -34,7 +34,7 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 - One PCNT unit per fan counting falling tach edges; 1,000 ns default hardware glitch filter plus 2,000 µs default timestamp-ISR minimum-edge guard (configurable).
 - GPIO negative-edge ISR records per-edge timestamp. The controller derives RPM from edge-index delta and measured elapsed time; it must not synthesize tach samples from the 1 kHz loop.
 - One controller state per fan. Initial V1 uses a shared characterization profile for four identical fans but independent target RPM, phase target and startup delay.
-- Mechanical phase term stays disabled until fan blade count and phase gain are measured. Target offsets must respect the two-pulse/revolution ambiguity and half-pitch bound.
+- Mechanical phase term stays disabled until fan blade count and phase gain are measured. Positive phase error means late/lagging and must increase the speed request; negative means early/leading and must decrease it. Target offsets must respect the two-pulse/revolution ambiguity and half-pitch bound.
 - Local tach/timeouts and thermal safety outrank any remote or acoustic command.
 - Missing hardware/tuning data must leave outputs disabled rather than choose generic safe-looking constants.
 

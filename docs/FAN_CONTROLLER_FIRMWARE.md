@@ -58,9 +58,9 @@ Each port has its own `fan_controller_t` and can have its own target RPM and spi
 
 State transitions include:
 - **OFF:** target RPM is zero or the fan's stagger slot has not started; LEDC duty is zero.
-- **STARTING:** apply the characterized startup duty, wait for valid tach RPM at/above minimum stable RPM and a startup qualification hold.
+- **STARTING:** apply the characterized startup duty, require at least two successive valid tach RPM intervals at/above minimum stable RPM, then satisfy the configured hold measured from the first qualifying interval. A below-minimum interval resets qualification; stale tach after spin-up detection enters tach timeout.
 - **RUNNING:** fixed-point PI speed regulation with conditional integral anti-windup and duty slew limiting.
-- **RECOVERING:** after tach feedback returns, apply startup duty and require a stable qualification hold before returning to PI.
+- **RECOVERING:** after tach feedback returns, apply startup duty, require at least two successive valid intervals at/above minimum stable RPM, then satisfy the recovery hold measured from the first qualifying interval. A dip or stale tach resets/fails recovery.
 - **TACH_TIMEOUT:** apply the configured local fallback duty request.
 - **WATCHDOG:** latch the configured fallback request if the control task misses its update deadline by more than the configured watchdog interval.
 
@@ -68,7 +68,7 @@ A new explicit setpoint operation resets the startup sequence and watchdog latch
 
 ## 5. Mechanical phase controller
 
-The optional phase term is separate from the speed PI. For a configured blade count, target phase and non-zero phase gain, each tach timestamp is evaluated modulo the tach half-revolution period. The error is wrapped around the half-period boundary; positive error is treated as leading and reduces the speed request, while negative error is treated as lagging and increases it.
+The optional phase term is separate from the speed PI. For a configured blade count, target phase and non-zero phase gain, each tach timestamp is evaluated modulo the tach half-revolution period. The error is wrapped around the half-period boundary. A positive error means the observed tach edge arrived later than its target time (the fan is lagging), so the phase term increases the speed request. A negative error means the fan is leading, so the phase term decreases the speed request. The direction is covered by native regression tests.
 
 Because a two-pulse/revolution tach signal has a 180-degree mechanical ambiguity, the configured phase target is restricted to:
 
@@ -105,6 +105,6 @@ The current firmware increment does not yet implement:
 
 ## 8. Verification boundary
 
-Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
+Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, multiple-interval stable-RPM qualification, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, phase correction direction, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
 
 The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on output GPIO. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, the fan buffer, tach edges, phase convergence, fan response or acoustic results.

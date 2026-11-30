@@ -9,9 +9,9 @@ _Last updated: 2026-11-30_
 - Reference board: ESP32-S3 SuperMini-based four-port V1; exact clone/revision is not yet recorded.
 - ESP-IDF: 5.5.6; build target `esp32s3`.
 - Original baseline: `7b0a2c7851483d3512dfb6eeb600cf081651aa2b`; baseline CI [46517170344](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46517170344) passed.
-- Latest firmware implementation commit: `46e472e9b74c427e085aa10f8c4cd86e491f3b22`.
-- Latest code CI run: [46536567421](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46536567421) was queued at the time of this record.
-- Prior integrated commit's native timing/controller job passed in [46536429595](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46536429595); its firmware build was still running.
+- Latest firmware implementation commit before this documentation update: `1d8b771503a26ba90a89f3219830c31ff7898796`.
+- Latest code CI run: [46537820468](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46537820468). Its native timing/controller job passed; its ESP-IDF/QEMU job was still running.
+- Earlier source commit `a77cfab` also passed both native suites; its QEMU job was still building the pinned emulator when last inspected.
 - Simulator reference: [MI50 fan-array digital twin](https://github.com/HelaFaye/mi50-duct_shroud-sim-/tree/wip/fan-array-digital-twin-architecture).
 
 The attached original handoff remains the governing system architecture. The overall project is simulator-first; this firmware branch is an explicitly requested downstream M6 hardware-integration substage. It does not supersede simulator airflow, acoustic, thermal or browser work.
@@ -27,8 +27,8 @@ The first scaffold used an optional MCPWM-based output/capture experiment. That 
 - Edge indices advance even if the bounded timestamp queue drops a record, allowing RPM estimation to account for missing timestamps.
 - The real-time fan task is pinned to Core 1 and requests a 1 kHz update interval.
 - Core 0 is reserved for planned ESP-NOW/clock/USB/sensor protocol work.
-- The portable controller includes per-fan speed PI, startup delay/boost/qualification, optional mechanical phase correction, anti-windup, duty slew, tach timeout/recovery and control-task watchdog.
-- Phase correction defaults disabled and requires a characterized phase gain. The code constrains the target phase to the half-blade-pitch range for the configured blade count.
+- The portable controller includes per-fan speed PI, startup delay/boost, two-interval stable-RPM qualification and hold timing, optional mechanical phase correction, anti-windup, duty slew, tach timeout/recovery and control-task watchdog.
+- Phase correction defaults disabled and requires a characterized phase gain. The code constrains the target phase to the half-blade-pitch range for the configured blade count. Positive phase error denotes a late/lagging tach edge and increases speed request; negative denotes early/leading and decreases it. A native regression test covers both directions.
 - Kconfig output/control gates default off. Missing tuning values do not fall back to arbitrary runtime constants.
 
 The previous MCPWM capture/PWM implementation is not used by the V1 application. Its earlier commits remain in branch history; the current root/main build links the LEDC/PCNT path.
@@ -37,9 +37,9 @@ The previous MCPWM capture/PWM implementation is not used by the V1 application.
 
 | Work item | Status | Evidence / boundary |
 |---|---|---|
-| Portable fixed-point controller | Implemented | Native C tests passed in CI on the prior integrated code commit |
+| Portable fixed-point controller | Implemented | Native C tests passed in CI run `46537820468` on commit `1d8b771` |
 | RPM from edge-index/timestamp delta | Implemented | Native tests include queue-drop index gaps and duplicate/stale observations |
-| Mechanical phase error/wrap term | Implemented, opt-in | Native tests cover 7-blade half-pitch bound and modulo behavior; gain not physically tuned |
+| Mechanical phase error/wrap term | Implemented, opt-in | Native tests cover 7-blade half-pitch bound, modulo behavior and lead/lag correction direction; gain not physically tuned |
 | LEDC 4× 25 kHz / 10-bit adapter | Implemented in source | Current ESP-IDF build gate pending |
 | PCNT 4× falling-edge counters | Implemented in source | Current ESP-IDF build gate pending |
 | GPIO timestamp ISR + 2 ms software edge guard | Implemented in source | Current ESP-IDF build gate pending; electrical noise behavior not measured |

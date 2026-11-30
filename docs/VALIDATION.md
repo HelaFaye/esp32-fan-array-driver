@@ -5,7 +5,7 @@
 | Test layer | Verification | Claim allowed |
 |---|---|---|
 | Native C timing tests | Phase fractions, fan-count staggering helper, event queue ordering/capacity and MIDI pitch helpers | Deterministic portable timing math for tested inputs |
-| Native C controller tests | Tach RPM from edge-index/timestamp delta, queue-drop accounting, startup/spin-up delay, zero target, fixed-point PI, anti-windup, duty slew, optional phase wrap/blade-pitch guard, tach timeout/recovery and update watchdog | Host-tested controller state machine; not fan tuning or physical safety |
+| Native C controller tests | Tach RPM from edge-index/timestamp delta, queue-drop accounting, startup/spin-up delay with multiple stable tach intervals, zero target, fixed-point PI, anti-windup, duty slew, optional phase wrap/blade-pitch guard and lead/lag correction direction, tach timeout/recovery and update watchdog | Host-tested controller state machine; not fan tuning or physical safety |
 | LEDC adapter build | Four independent low-speed timer/channel resources at 25 kHz and 10-bit; per-channel duty and frequency API | ESP-IDF LEDC API integration compiles; not PWM waveform verification |
 | PCNT/GPIO tach build | Four PCNT units, falling-edge counts, 1,000 ns hardware glitch filter, 2,000 µs minimum timestamp edge interval and GPIO ISR timestamp queue | ESP-IDF peripheral integration compiles; not tach electrical validation |
 | ESP-IDF build | ESP32-S3 image against ESP-IDF 5.5.6 | Firmware build compatibility |
