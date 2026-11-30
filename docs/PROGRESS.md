@@ -26,6 +26,7 @@ The first scaffold used an optional MCPWM-based output/capture experiment. That 
 - The timestamp ISR applies a separate 2,000 µs minimum edge interval by default (the original handoff's 15,000 RPM guard at 2 PPR).
 - Edge indices advance even if the bounded timestamp queue drops a record, allowing RPM estimation to account for missing timestamps.
 - The real-time fan task is pinned to Core 1 and requests a 1 kHz update interval.
+- The console uses the ESP32-S3 USB Serial/JTAG peripheral rather than USB CDC/OTG. This matches the SuperMini native USB data path and the serial peripheral modeled by qemu_esp32.
 - Core 0 is reserved for the planned fan-hub SPI-slave protocol, USB/sensor housekeeping and local curve/lease handling.
 - The portable controller includes per-fan speed PI, startup delay/boost, two-interval stable-RPM qualification and hold timing, optional mechanical phase correction, anti-windup, duty slew, tach timeout/recovery and control-task watchdog.
 - Phase correction defaults disabled and requires a characterized phase gain. The code constrains the target phase to the half-blade-pitch range for the configured blade count. Positive phase error denotes a late/lagging tach edge and increases speed request; negative denotes early/leading and decreases it. A native regression test covers both directions.
@@ -53,7 +54,7 @@ The previous MCPWM capture/PWM implementation is not used by the V1 application.
 
 ## Full-system next milestones
 
-1. Finish strict native and ESP-IDF/QEMU CI on the latest code commit.
+1. Re-run ESP-IDF/QEMU CI with the USB Serial/JTAG console backend; the earlier app image built but the QEMU smoke test captured only ROM logs because the build selected USB CDC/OTG, which the current emulator does not model.
 2. Freeze the exact SuperMini board revision, GPIO and electrical carrier.
 3. Validate four identical fans on one hub: 25 kHz PWM, 10-bit duty, two-PPR tach, startup, PI stability and fault injection.
 4. Freeze the fan-hub SPI application protocol and implement the ESP32-S3 SPI-slave endpoint on Core 0.

@@ -6,5 +6,6 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
 CONFIG_ESP_TIMER_TASK_AFFINITY_CPU0=y
 
-# Native USB-C serial console on the ESP32-S3 SuperMini.
-CONFIG_ESP_CONSOLE_USB_CDC=y
+# Native USB Serial/JTAG console (USB-C data interface on the S3).
+# This is also the console peripheral modeled by qemu_esp32; USB CDC/OTG is not.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
