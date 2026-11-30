@@ -245,24 +245,41 @@ static esp_err_t apply_profiles_internal(
         return ESP_ERR_INVALID_ARG;
     }
 
+    uint32_t phase_ticks[FAN_HUB_MAX_CHANNELS] = {0};
+    uint32_t high_ticks[FAN_HUB_MAX_CHANNELS] = {0};
+
+    /* Validate the complete transaction before changing any timer or
+       comparator shadow register. The MCPWM compare API accepts values only
+       up to period-1. Exact 0% and 100% require a separately reviewed force/
+       output-gating path, so this backend deliberately rejects both rather
+       than producing a narrow glitch or silently approximating full scale. */
     for (uint8_t channel = 0; channel < channel_count; ++channel) {
         const fan_pwm_profile_t *profile = &profiles[channel];
         if (profile->period_ticks != s_period_ticks ||
-            profile->duty_bp > FAN_PWM_MAX_DUTY_BP) {
+            profile->duty_bp == 0u ||
+            profile->duty_bp >= FAN_PWM_MAX_DUTY_BP) {
             return ESP_ERR_INVALID_ARG;
         }
-
-        uint32_t phase_ticks = 0;
-        uint32_t high_ticks = 0;
-        if (fan_pwm_profile_ticks(profile, &phase_ticks, &high_ticks) != 0) {
+        if (fan_pwm_profile_ticks(profile, &phase_ticks[channel],
+                                  &high_ticks[channel]) != 0) {
             return ESP_ERR_INVALID_ARG;
         }
+        if (phase_ticks[channel] >= s_period_ticks ||
+            high_ticks[channel] == 0u ||
+            high_ticks[channel] >= s_period_ticks) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
 
+    /* All profiles are valid. Stage the complete group update before pulsing
+       the shared sync edge, so no channel is committed ahead of another. */
+    for (uint8_t channel = 0; channel < channel_count; ++channel) {
         /* The timer counter is loaded on the sync edge. To make the next
            counter-zero/rising edge occur at the requested phase, load
            period-minus-phase. This is waveform phase, not rotor position. */
         const uint32_t reload_value =
-            phase_ticks == 0u ? 0u : s_period_ticks - phase_ticks;
+            phase_ticks[channel] == 0u
+                ? 0u : s_period_ticks - phase_ticks[channel];
         const mcpwm_timer_sync_phase_config_t phase_config = {
             .sync_src = s_gpio_sync[channel / 3u],
             .count_value = reload_value,
@@ -275,7 +292,7 @@ static esp_err_t apply_profiles_internal(
             return err;
         }
         err = mcpwm_comparator_set_compare_value(
-            s_channels[channel].comparator, high_ticks);
+            s_channels[channel].comparator, high_ticks[channel]);
         if (err != ESP_OK) {
             return err;
         }

@@ -6,6 +6,7 @@
 |---|---|---|
 | Native C timing tests | Phase fractions, 3/4-channel staggering, PWM tick conversion, event ordering/capacity, MIDI frequency and blade-pass estimate | Deterministic portable timing math for tested inputs |
 | MCPWM backend build | ESP-IDF build compiles the optional MCPWM timer/operator/comparator/generator and shared-sync path; disabled by default | Driver API and firmware integration compile; not waveform verification |
+| MCPWM profile validation | A full channel set is validated before any shadow register is changed; this backend currently rejects exact 0% and 100% duty | Invalid profile sets cannot partially stage a multi-channel update; endpoint duty modes remain unimplemented |
 | ESP-IDF build | ESP32-S3 firmware against ESP-IDF 5.5.6 | Firmware build compatibility |
 | qemu_esp32 boot smoke test | Real ESP32-S3 image boots and logs hub readiness | CPU/boot/log path works in the pinned emulator |
 | qemu_esp32 I2SPI qtests | Existing I2SPI selection model tests | The emulator's selection-plane model behaves as those qtests specify |

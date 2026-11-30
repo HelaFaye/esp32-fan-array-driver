@@ -32,13 +32,13 @@ config FAN_PWM_RESOLUTION_HZ
 
 config FAN_PWM_BOOT_DUTY_BP
     int "Validated initial duty (basis points)"
-    range 0 10000
-    default 0
+    range 1 9999
+    default 1
     depends on FAN_PWM_OUTPUT_ENABLE
     help
         Must be set from an approved fan-specific startup/safety profile.
-        Zero is rejected while output enable is selected; no generic safe
-        duty is assumed by this firmware.
+        The current MCPWM backend accepts only the open interval (0, 10000)
+        basis points; exact off/full-on require a separate output-gating path.
 
 config FAN_PWM_SYNC_GPIO
     int "Shared MCPWM synchronization GPIO"
