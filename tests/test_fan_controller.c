@@ -131,6 +131,56 @@ static void test_phase_modulo_and_blade_pitch_guard(void)
           "180-degree tach ambiguity wraps lagging edge to negative error");
 }
 
+static void test_phase_feedback_direction(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t lagging;
+    fan_controller_t leading;
+    fan_controller_output_t lag_output;
+    fan_controller_output_t lead_output;
+
+    c.target_rpm = 3000u;
+    c.blade_count = 7u;
+    c.target_phase_deg_x10 = 257u;
+    c.phase_speed_gate_rpm = 40u;
+    c.phase_kp_q16_rpm_per_us = 65536u; /* 1 RPM correction per us, Q16 */
+    c.kp_duty_bp_per_full_scale_error = 40000u;
+    c.ki_duty_bp_per_full_scale_error_s = 0u;
+    c.maximum_duty_slew_bp_per_s = 1000000u;
+    c.startup_delay_us = 0u;
+    c.startup_hold_us = 0u;
+
+    CHECK(fan_controller_init(&lagging, &c, 100000u) == 0,
+          "lagging phase controller initializes");
+    CHECK(fan_controller_init(&leading, &c, 100000u) == 0,
+          "leading phase controller initializes");
+
+    lagging.status = FAN_CONTROLLER_RUNNING;
+    lagging.measured_rpm = c.target_rpm;
+    lagging.measured_rpm_valid = true;
+    lagging.last_tach_time_us = 100000u;
+    lagging.commanded_duty_bp = 5000u;
+    lagging.phase_error_us = 20;
+    lagging.phase_error_valid = true;
+
+    leading.status = FAN_CONTROLLER_RUNNING;
+    leading.measured_rpm = c.target_rpm;
+    leading.measured_rpm_valid = true;
+    leading.last_tach_time_us = 100000u;
+    leading.commanded_duty_bp = 5000u;
+    leading.phase_error_us = -20;
+    leading.phase_error_valid = true;
+
+    CHECK(fan_controller_step(&lagging, 200000u, &lag_output) == 0,
+          "lagging phase update succeeds");
+    CHECK(fan_controller_step(&leading, 200000u, &lead_output) == 0,
+          "leading phase update succeeds");
+    CHECK(lag_output.commanded_duty_bp > 5000u,
+          "lagging fan receives positive speed correction");
+    CHECK(lead_output.commanded_duty_bp < 5000u,
+          "leading fan receives negative speed correction");
+}
+
 static void test_tach_timeout_recovery_and_watchdog(void)
 {
     fan_controller_config_t c = config();
@@ -172,6 +222,7 @@ int main(void)
     test_dropped_edges_and_stale_timestamps();
     test_pi_and_anti_windup();
     test_phase_modulo_and_blade_pitch_guard();
+    test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
     if (failures != 0u) {
         fprintf(stderr, "%u controller tests failed\n", failures);

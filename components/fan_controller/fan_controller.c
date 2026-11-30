@@ -280,8 +280,8 @@ static void run_pi(
             ((int64_t)controller->config.phase_kp_q16_rpm_per_us *
              controller->phase_error_us) /
             (int64_t)controller->config.maximum_rpm;
-        /* Positive error means leading; reduce speed. Negative means lagging. */
-        error_q16 -= phase_adjust_q16;
+        /* Positive error means lagging; increase speed. Negative means leading. */
+        error_q16 += phase_adjust_q16;
     }
 
     const int64_t integral_delta =
