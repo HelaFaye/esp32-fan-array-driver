@@ -15,13 +15,13 @@ A larger cooling system is built by adding another hub for each additional group
 | Fan endpoint | The physical output/tach channel, either directly driven by the hub or exposed through a fan module |
 | I2SPI expansion | Selects one remote fan endpoint for SPI data transactions; scales the number of endpoints without requiring one hub GPIO chip-select per endpoint |
 
-The initial product configuration is one hub plus three or four fans. The architecture must not assume one ESP32-S3 per individual fan.
+The initial product configuration is one hub plus three or four fans. The hub directly owns those local output channels; I2SPI is the planned expansion/control fabric for coordinating additional hub groups, not a reason to allocate a separate ESP32-S3 to every fan.
 
 ## 2. Local real-time domain
 
 The hub owns a monotonic 64-bit microsecond timebase. A timing core converts a desired phase fraction to timer ticks and maintains a bounded, stable event queue ordered by absolute deadline. The hardware backend must apply all members of a synchronized update at a defined timer boundary, not by issuing sequential GPIO writes from a task.
 
-The first timing core is hardware-independent and host-testable. The ESP32-S3 implementation is expected to use MCPWM for waveform generation and capture-capable hardware for tach measurement, subject to resource allocation and board pin validation.
+The hardware-independent timing core is host-testable. An opt-in ESP-IDF MCPWM backend now allocates one timer/operator/comparator/generator per fan, uses one shared GPIO sync edge for both MCPWM groups, and commits phase reloads plus duty comparator shadows on that edge. The default firmware profile does not enable output pins. Tachometer capture remains a later implementation step.
 
 The ESP32-S3 has two MCPWM peripherals; the Technical Reference Manual describes three PWM timers and three PWM operators per MCPWM peripheral. ESP-IDF 5.5 documents timer synchronization with configurable phase and GPIO/timer sync sources. These capabilities are a strong fit for the local phase engine, but a four-channel configuration across both MCPWM groups must be verified on hardware. Cross-group sync sources are independent, so do not assume a single internal sync object spans both groups. An externally routed sync edge may be needed if the selected implementation uses both groups.
 

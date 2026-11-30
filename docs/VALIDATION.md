@@ -5,6 +5,7 @@
 | Test layer | Verification | Claim allowed |
 |---|---|---|
 | Native C timing tests | Phase fractions, 3/4-channel staggering, PWM tick conversion, event ordering/capacity, MIDI frequency and blade-pass estimate | Deterministic portable timing math for tested inputs |
+| MCPWM backend build | ESP-IDF build compiles the optional MCPWM timer/operator/comparator/generator and shared-sync path; disabled by default | Driver API and firmware integration compile; not waveform verification |
 | ESP-IDF build | ESP32-S3 firmware against ESP-IDF 5.5.6 | Firmware build compatibility |
 | qemu_esp32 boot smoke test | Real ESP32-S3 image boots and logs hub readiness | CPU/boot/log path works in the pinned emulator |
 | qemu_esp32 I2SPI qtests | Existing I2SPI selection model tests | The emulator's selection-plane model behaves as those qtests specify |
@@ -15,7 +16,7 @@
 
 The pinned qemu_esp32 revision includes an I2SPI selection model and an I2SPI qtest suite for ICM-45686 sensor chains. It does not yet model MCPWM output waveforms. The S3 board documentation also records LEDC register writes but no LEDC waveform on GPIO. Therefore the current emulator can boot the hub firmware and exercise existing digital peripherals, but cannot certify PWM phase, duty edge placement, fan response, or acoustic output.
 
-The next emulator work item is an ESP32-S3 MCPWM model that exposes timer, operator, comparator, generator, GPIO routing, sync, and capture behavior sufficiently for firmware integration. The model must be checked against ESP-IDF register/API behavior and qtests, then validated against real captures.
+The next emulator work item is an ESP32-S3 MCPWM model that exposes timer, operator, comparator, generator, GPIO routing, sync, and capture behavior sufficiently for firmware integration. The hub backend currently leaves outputs disabled in QEMU because that model does not yet exist. The model must be checked against ESP-IDF register/API behavior and qtests, then validated against real captures.
 
 ## Hardware gates
 

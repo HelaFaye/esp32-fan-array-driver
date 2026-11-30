@@ -10,7 +10,7 @@ Multiple hubs scale the system beyond one group. I2SPI is the planned scale-out 
 
 ## Project status
 
-This branch contains a portable timing/event core, phase arithmetic, MIDI pitch helpers, architecture specifications, and an ESP32-S3 boot smoke-test target. Hardware pin assignments and live PWM outputs are intentionally not enabled until the exact hub board and fan electrical interfaces are verified.
+This branch contains a portable timing/event core, phase arithmetic, MIDI pitch helpers, an opt-in ESP32-S3 MCPWM backend, architecture specifications, and a QEMU boot smoke-test target. Hardware pin assignments and live PWM outputs remain disabled by default until the exact hub board and fan electrical interfaces are verified.
 
 The qemu_esp32 backend is pinned as a submodule. The current QEMU S3 model can boot firmware and emulate the existing I2SPI selection path, but it does not yet model MCPWM output waveforms. QEMU boot success is not a PWM timing validation.
 
@@ -27,7 +27,8 @@ The qemu_esp32 backend is pinned as a submodule. The current QEMU S3 model can b
 ## Layout
 
 - components/fan_timing: portable C phase, event-queue, and MIDI pitch primitives.
-- main: ESP-IDF hub boot target; output GPIOs remain disabled pending board mapping.
+- main: ESP-IDF hub boot target and Kconfig hardware profile; fan outputs remain disabled by default.
+- components/fan_mcpwm: optional four-channel MCPWM backend with one shared GPIO sync edge across both groups.
 - tests: native C tests for deterministic timing behavior.
 - docs: architecture, I2SPI adaptation, phase/MIDI, and verification boundaries.
 - qemu_esp32: pinned emulator test backend.

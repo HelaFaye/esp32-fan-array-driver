@@ -13,7 +13,7 @@ Each hub controls three or four fan channels. Each channel has a phase fraction 
 
 For N evenly staggered channels, channel i receives phase floor(i × 65536 / N). A configurable base phase is then added modulo 65536. This gives a deterministic timing plan for 3- and 4-fan groups.
 
-The timing core translates phase and duty into timer ticks. The hardware backend must use hardware timer synchronization and preloaded compare updates so an event does not move one channel earlier merely because its software write happened first.
+The timing core translates phase and duty into timer ticks. The optional MCPWM backend stages each channel's phase reload and comparator duty value, then applies all channels on one shared GPIO sync edge. Timer phase is loaded as period-minus-requested-phase so the next counter-zero/rising edge occurs at the requested phase. This register/API behavior still needs the QEMU waveform model and hardware capture to be independently verified.
 
 Staggering the PWM **control signal** is distinct from synchronizing fan rotor or motor commutation phase. A shifted logic-level PWM input does not, by itself, prove that motor supply-current pulses are staggered. Any claimed vibration, acoustic, EMI, or power benefit must be measured on the selected fans and output circuit.
 
