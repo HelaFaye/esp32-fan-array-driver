@@ -31,7 +31,7 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 - Core 0: radio/protocol, clock discipline, USB host commands, curves and temperature polling.
 - Core 1: LEDC, PCNT/tach timestamp queue and speed/phase control task, nominal 1 kHz.
 - One LEDC low-speed timer/channel per fan at 25 kHz and 10-bit resolution.
-- One PCNT unit per fan counting falling tach edges; 1,000 ns default glitch filter.
+- One PCNT unit per fan counting falling tach edges; 1,000 ns default hardware glitch filter plus 2,000 µs default timestamp-ISR minimum-edge guard (configurable).
 - GPIO negative-edge ISR records per-edge timestamp. The controller derives RPM from edge-index delta and measured elapsed time; it must not synthesize tach samples from the 1 kHz loop.
 - One controller state per fan. Initial V1 uses a shared characterization profile for four identical fans but independent target RPM, phase target and startup delay.
 - Mechanical phase term stays disabled until fan blade count and phase gain are measured. Target offsets must respect the two-pulse/revolution ambiguity and half-pitch bound.

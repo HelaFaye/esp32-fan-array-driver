@@ -35,17 +35,20 @@ The LEDC output is a logic signal. The carrier PCB must buffer it through the re
 V1 maps GPIO8–11 to four fan tach inputs. The ESP32-S3 has four PCNT units, so the driver allocates one unit per fan. Each unit:
 - counts falling edges;
 - holds on rising edges;
-- uses a 1,000 ns default maximum glitch width (Kconfig configurable); and
+- uses a 1,000 ns default hardware glitch filter (Kconfig configurable); and
 - is read and cleared periodically for aggregate pulse-count diagnostics.
 
-A separate GPIO negative-edge ISR timestamps every tach edge with `esp_timer_get_time()` and enqueues `{channel, edge_index, timestamp_us}` to a bounded FreeRTOS queue. The edge index advances before queue insertion, even if the queue is full. That lets the RPM estimator use the edge-index delta to account for tach events whose timestamps were dropped from the queue.
+A separate GPIO negative-edge ISR timestamps accepted tach edges with `esp_timer_get_time()` and enqueues `{channel, edge_index, timestamp_us}` to a bounded FreeRTOS queue. Two filtering stages are deliberately distinct:
+- the PCNT hardware glitch filter rejects electrical pulses shorter than its configured 1,000 ns threshold;
+- the timestamp ISR applies a minimum edge interval of 2,000 µs by default, matching the original handoff's software guard against implausible tach rates (15,000 RPM at two pulses/revolution).
+
+The ISR edge index advances before queue insertion, even if the queue is full. That lets the RPM estimator use the edge-index delta to account for tach events whose timestamps were dropped from the queue. Edges rejected by the 2 ms timestamp guard do not enter the timestamp sequence. PCNT aggregate counts can therefore differ from accepted timestamp events; PCNT counts are diagnostic and are not substituted for the per-edge timestamp stream used by speed/phase feedback.
 
 The controller derives RPM from:
-[
-RPM = rac{60{,}000{,}000 cdot Delta edges}
-{PPR cdot Delta t_{mu s}}
-]
-where PPR is the characterized tach pulses per revolution. The V1 handoff assumes two pulses/revolution; confirm this from each exact fan datasheet and bench capture. PCNT aggregate counts are diagnostic and are not substituted for the per-edge timestamp stream used by speed/phase feedback. <Cite refs={["turn327420search2","turn327420search3"]} />
+
+`RPM = (60,000,000 × Δedge_count) / (PPR × Δt_us)`
+
+where PPR is the characterized tach pulses per revolution. The V1 handoff assumes two pulses/revolution; confirm this from each exact fan datasheet and bench capture. <Cite refs={["turn327420search2","turn327420search3"]} />
 
 The planned tach interface is open-collector with a 10 kΩ pull-up to 3.3 V, 100 Ω series resistance and 1 nF local filter. Confirm the actual fan output topology and voltage first; never pull a tach GPIO up to 5 V or 12 V.
 
@@ -68,10 +71,10 @@ A new explicit setpoint operation resets the startup sequence and watchdog latch
 The optional phase term is separate from the speed PI. For a configured blade count, target phase and non-zero phase gain, each tach timestamp is evaluated modulo the tach half-revolution period. The error is wrapped around the half-period boundary; positive error is treated as leading and reduces the speed request, while negative error is treated as lagging and increases it.
 
 Because a two-pulse/revolution tach signal has a 180-degree mechanical ambiguity, the configured phase target is restricted to:
-[
-0 le phi le rac{180^circ}{N_{blades}}
-]
-for the current implementation. For seven blades this is approximately 25.7 degrees. This preserves the handoff's odd-blade half-pitch constraint; it does not prove acoustic cancellation.
+
+`0 ≤ phase ≤ 180° / blade_count`
+
+For seven blades this is approximately 25.7 degrees. This preserves the handoff's odd-blade half-pitch constraint; it does not prove acoustic cancellation.
 
 Phase control defaults off: blade count and phase gain default to zero. The gain must be measured and tuned on the actual fan. The current phase timestamps use the hub's local `esp_timer_get_time()`; cross-hub phase alignment requires the planned Core 0 synchronized-time mapping from the Master Router. The local phase term alone does not synchronize two hubs.
 
@@ -90,7 +93,7 @@ The initial profile still needs:
 
 ## 7. Not yet implemented
 
-The current firmware increment does not yet implement the following items from the full handoff:
+The current firmware increment does not yet implement:
 - Core 0 ESP-NOW radio configuration, sync/command packet handlers or software clock PLL;
 - master S3 coordinator and ESP32-C5 5 GHz network/UI co-processor;
 - authenticated pairing, array IDs, LMK/HMAC, sequence/replay checks or RF channel coordination;
@@ -104,4 +107,4 @@ The current firmware increment does not yet implement the following items from t
 
 Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
 
-The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on GPIO. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, the fan buffer, tach edges, phase convergence, fan response or acoustic results. Those require scope/logic-analyzer and physical fan measurements.
+The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on output GPIO. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, the fan buffer, tach edges, phase convergence, fan response or acoustic results.

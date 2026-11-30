@@ -7,7 +7,7 @@
 | Native C timing tests | Phase fractions, fan-count staggering helper, event queue ordering/capacity and MIDI pitch helpers | Deterministic portable timing math for tested inputs |
 | Native C controller tests | Tach RPM from edge-index/timestamp delta, queue-drop accounting, startup/spin-up delay, zero target, fixed-point PI, anti-windup, duty slew, optional phase wrap/blade-pitch guard, tach timeout/recovery and update watchdog | Host-tested controller state machine; not fan tuning or physical safety |
 | LEDC adapter build | Four independent low-speed timer/channel resources at 25 kHz and 10-bit; per-channel duty and frequency API | ESP-IDF LEDC API integration compiles; not PWM waveform verification |
-| PCNT/GPIO tach build | Four PCNT units, falling-edge counts, 1,000 ns filter and GPIO ISR timestamp queue | ESP-IDF peripheral integration compiles; not tach electrical validation |
+| PCNT/GPIO tach build | Four PCNT units, falling-edge counts, 1,000 ns hardware glitch filter, 2,000 µs minimum timestamp edge interval and GPIO ISR timestamp queue | ESP-IDF peripheral integration compiles; not tach electrical validation |
 | ESP-IDF build | ESP32-S3 image against ESP-IDF 5.5.6 | Firmware build compatibility |
 | qemu_esp32 boot smoke | Firmware boots and reports output-disabled hub readiness | CPU/boot/log integration in the pinned emulator |
 | Physical LEDC measurement | Four fan PWM lines measured simultaneously at 25 kHz; duty resolution, jitter, reset state and buffer polarity checked | Actual PWM behavior on the selected carrier |
@@ -28,7 +28,7 @@ The next emulator step is to add/validate LEDC and PCNT register/peripheral mode
 3. Verify fan Pin 4 PWM buffer topology/polarity and 5 V pull-up handling; ensure no 5 V path reaches the MCU.
 4. Verify tach is open-collector/open-drain, pull up to 3.3 V, and measure the 100 Ω / 1 nF filtering effect.
 5. Check 25.0 kHz LEDC frequency and duty at all four fan headers simultaneously, including reset/boot and duty transitions.
-6. Compare PCNT counts and edge timestamps against an external tachometer across the actual operating RPM range.
+6. Compare PCNT aggregate counts and timestamp-qualified edge intervals against an external tachometer across the actual operating RPM range. Verify the 1,000 ns hardware filter and 2,000 µs software minimum-edge guard independently.
 7. Tune startup duty, minimum stable RPM/duty, feed-forward, speed PI, duty slew and watchdog behavior on the chosen fans.
 8. Enable the mechanical phase term only after measuring phase gain and confirming target blade pitch. Test two-pulse/revolution ambiguity on odd/even blade counts.
 9. Add Core 0 clock discipline; measure inter-hub offset/drift/jitter with two hubs and the master, including RF congestion, packet loss and reboot/loss cases.
