@@ -432,7 +432,13 @@ int fan_controller_step(
             now_us - controller->spinup_detected_time_us >=
                 controller->config.recovery_hold_us;
 
-        if (recovered) {
+        if (controller->have_tach_baseline &&
+            now_us - controller->last_tach_time_us >
+                controller->config.tach_timeout_us) {
+            set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
+            fill_output(controller, output);
+            return 0;
+        } else if (recovered) {
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
             controller->slew_remainder = 0u;
@@ -459,7 +465,13 @@ int fan_controller_step(
             now_us - controller->spinup_detected_time_us >=
                 controller->config.startup_hold_us;
 
-        if (started) {
+        if (controller->have_spinup_detection &&
+            now_us - controller->last_tach_time_us >
+                controller->config.tach_timeout_us) {
+            set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
+            fill_output(controller, output);
+            return 0;
+        } else if (started) {
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
             controller->slew_remainder = 0u;

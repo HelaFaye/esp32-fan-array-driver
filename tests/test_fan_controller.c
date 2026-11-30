@@ -85,6 +85,7 @@ static void enter_running(fan_controller_t *f, fan_controller_config_t c)
     (void)fan_controller_step(f, 1000u, &o);
     (void)fan_controller_observe_tach_edge(f, 0u, 10000u);
     (void)fan_controller_observe_tach_edge(f, 2u, 35000u);
+    (void)fan_controller_observe_tach_edge(f, 4u, 60000u);
     (void)fan_controller_step(f, 100000u, &o);
 }
 
