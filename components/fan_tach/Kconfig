@@ -1,0 +1,31 @@
+menu "Fan array MCPWM tach capture"
+config FAN_TACH_ENABLE
+ bool "Enable MCPWM tachometer capture"
+ depends on SOC_MCPWM_SUPPORTED
+ default n
+config FAN_TACH_GPIO_0
+ int "Fan 0 tach input GPIO"
+ range -1 48
+ default -1
+ depends on FAN_TACH_ENABLE
+config FAN_TACH_GPIO_1
+ int "Fan 1 tach input GPIO"
+ range -1 48
+ default -1
+ depends on FAN_TACH_ENABLE
+config FAN_TACH_GPIO_2
+ int "Fan 2 tach input GPIO"
+ range -1 48
+ default -1
+ depends on FAN_TACH_ENABLE
+config FAN_TACH_GPIO_3
+ int "Fan 3 tach input GPIO"
+ range -1 48
+ default -1
+ depends on FAN_TACH_ENABLE
+config FAN_TACH_CAPTURE_QUEUE_DEPTH
+ int "Tach ISR queue depth"
+ range 32 2048
+ default 256
+ depends on FAN_TACH_ENABLE
+endmenu
