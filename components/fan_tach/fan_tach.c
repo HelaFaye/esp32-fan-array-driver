@@ -171,6 +171,8 @@ esp_err_t fan_tach_init(const fan_tach_config_t *config)
         }
     }
 
+    s_minimum_edge_interval_us = config->minimum_edge_interval_us;
+
     /*
      * Install from the Core 1 task so the GPIO interrupt service is allocated
      * to the real-time core, not app_main/Core 0. Level 3 and IRAM keep the
@@ -192,7 +194,6 @@ esp_err_t fan_tach_init(const fan_tach_config_t *config)
         }
     }
 
-    s_minimum_edge_interval_us = config->minimum_edge_interval_us;
     s_channel_count = config->channel_count;
     s_initialized = true;
     return ESP_OK;
