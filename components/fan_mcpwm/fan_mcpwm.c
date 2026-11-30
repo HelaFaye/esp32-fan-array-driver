@@ -13,6 +13,7 @@
 #error "fan_mcpwm requires an SoC with MCPWM support"
 #endif
 
+#if CONFIG_FAN_PWM_OUTPUT_ENABLE
 typedef struct {
     mcpwm_timer_handle_t timer;
     mcpwm_oper_handle_t oper;
@@ -37,7 +38,6 @@ static int channel_gpio(uint8_t channel)
     return channel < FAN_HUB_MAX_CHANNELS ? gpio_map[channel] : -1;
 }
 
-#if CONFIG_FAN_PWM_OUTPUT_ENABLE
 static esp_err_t validate_hardware_profile(void)
 {
     if (CONFIG_FAN_PWM_CHANNEL_COUNT < 3 ||
@@ -59,7 +59,6 @@ static esp_err_t validate_hardware_profile(void)
     if (period < 2u || period > 65535u) {
         return ESP_ERR_INVALID_ARG;
     }
-
     if (CONFIG_FAN_PWM_SYNC_GPIO < 0 || CONFIG_FAN_PWM_SYNC_GPIO > 48) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -75,7 +74,6 @@ static esp_err_t validate_hardware_profile(void)
             }
         }
     }
-
     return ESP_OK;
 }
 
@@ -135,7 +133,6 @@ static esp_err_t create_sync_sources(void)
 static esp_err_t create_channel(uint8_t channel)
 {
     const uint8_t group = channel / 3u;
-    const uint8_t timer_in_group = channel % 3u;
 
     const mcpwm_timer_config_t timer_config = {
         .group_id = group,
@@ -150,8 +147,6 @@ static esp_err_t create_channel(uint8_t channel)
         return err;
     }
 
-    /* Each channel receives one timer/operator pair. Three fit in group 0;
-       the fourth uses group 1. Both groups receive the same physical sync edge. */
     const mcpwm_operator_config_t operator_config = {
         .group_id = group,
         .intr_priority = 0
@@ -184,9 +179,9 @@ static esp_err_t create_channel(uint8_t channel)
     const mcpwm_generator_config_t generator_config = {
         .gen_gpio_num = channel_gpio(channel),
         .flags = {
-            .invert_pwm = 0,
+            .invert_pwm = CONFIG_FAN_PWM_INVERT_OUTPUT,
             .io_loop_back = 0,
-            .io_od_mode = 0,
+            .io_od_mode = CONFIG_FAN_PWM_OPEN_DRAIN,
             .pull_up = 0,
             .pull_down = 0
         }
@@ -222,16 +217,25 @@ static esp_err_t create_channel(uint8_t channel)
     };
     err = mcpwm_timer_set_phase_on_sync(
         s_channels[channel].timer, &phase_config);
-    if (err != ESP_OK) {
-        return err;
-    }
+    return err;
+}
 
-    err = mcpwm_timer_enable(s_channels[channel].timer);
-    if (err != ESP_OK) {
-        return err;
+static esp_err_t enable_timers(void)
+{
+    for (uint8_t channel = 0; channel < s_channel_count; ++channel) {
+        esp_err_t err = mcpwm_timer_enable(s_channels[channel].timer);
+        if (err != ESP_OK) {
+            return err;
+        }
     }
-    return mcpwm_timer_start_stop(
-        s_channels[channel].timer, MCPWM_TIMER_START_NO_STOP);
+    for (uint8_t channel = 0; channel < s_channel_count; ++channel) {
+        esp_err_t err = mcpwm_timer_start_stop(
+            s_channels[channel].timer, MCPWM_TIMER_START_NO_STOP);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
 }
 
 static esp_err_t apply_profiles_internal(
@@ -254,9 +258,9 @@ static esp_err_t apply_profiles_internal(
             return ESP_ERR_INVALID_ARG;
         }
 
-        /* MCPWM loads the timer counter on the sync edge. To make the next
-           counter-zero edge occur at the requested phase, load period-phase.
-           This is a control-waveform phase offset, not rotor synchronization. */
+        /* The timer counter is loaded on the sync edge. To make the next
+           counter-zero/rising edge occur at the requested phase, load
+           period-minus-phase. This is waveform phase, not rotor position. */
         const uint32_t reload_value =
             phase_ticks == 0u ? 0u : s_period_ticks - phase_ticks;
         const mcpwm_timer_sync_phase_config_t phase_config = {
@@ -277,8 +281,7 @@ static esp_err_t apply_profiles_internal(
         }
     }
 
-    /* Comparator shadow registers and all local timers commit on the same
-       rising edge. Both MCPWM groups are wired to this one GPIO sync source. */
+    /* Comparator shadow registers and local timers commit on this same edge. */
     return pulse_shared_sync();
 }
 #endif /* CONFIG_FAN_PWM_OUTPUT_ENABLE */
@@ -311,6 +314,10 @@ esp_err_t fan_mcpwm_init(void)
         if (err != ESP_OK) {
             return err;
         }
+    }
+    err = enable_timers();
+    if (err != ESP_OK) {
+        return err;
     }
 
     fan_pwm_profile_t initial[FAN_HUB_MAX_CHANNELS] = {0};

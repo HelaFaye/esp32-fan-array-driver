@@ -42,12 +42,27 @@ config FAN_PWM_BOOT_DUTY_BP
 
 config FAN_PWM_SYNC_GPIO
     int "Shared MCPWM synchronization GPIO"
-    range 0 48
-    default 4
+    range -1 48
+    default -1
     depends on FAN_PWM_OUTPUT_ENABLE
     help
-        A reviewed output-capable GPIO used with MCPWM GPIO sync loopback.
+        Set to a reviewed output-capable GPIO used with MCPWM GPIO sync loopback.
         It must not conflict with strapping, USB, flash, PSRAM, or fan outputs.
+
+config FAN_PWM_OPEN_DRAIN
+    bool "Use open-drain fan PWM output"
+    default n
+    depends on FAN_PWM_OUTPUT_ENABLE
+    help
+        Select only when required by the exact fan input specification and
+        reviewed output buffer. Push-pull is not automatically appropriate.
+
+config FAN_PWM_INVERT_OUTPUT
+    bool "Invert fan PWM output"
+    default n
+    depends on FAN_PWM_OUTPUT_ENABLE
+    help
+        Select only when required by the exact fan input polarity.
 
 config FAN_PWM_GPIO_0
     int "Fan 0 PWM output GPIO"
