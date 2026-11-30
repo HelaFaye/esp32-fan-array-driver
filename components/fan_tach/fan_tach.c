@@ -20,6 +20,9 @@ static QueueHandle_t s_edge_queue;
 static pcnt_unit_handle_t s_units[FAN_TACH_MAX_CHANNELS];
 static pcnt_channel_handle_t s_channels[FAN_TACH_MAX_CHANNELS];
 static uint32_t s_edge_indices[FAN_TACH_MAX_CHANNELS];
+static uint64_t s_last_edge_us[FAN_TACH_MAX_CHANNELS];
+static bool s_have_last_edge[FAN_TACH_MAX_CHANNELS];
+static uint32_t s_minimum_edge_interval_us;
 static portMUX_TYPE s_edge_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t s_channel_count;
 static bool s_initialized;
@@ -31,15 +34,23 @@ static void IRAM_ATTR tach_falling_edge_isr(void *context)
         return;
     }
 
+    const uint64_t now_us = (uint64_t)esp_timer_get_time();
     fan_tach_edge_t edge;
     BaseType_t higher_priority_task_woken = pdFALSE;
 
     portENTER_CRITICAL_ISR(&s_edge_mux);
+    if (s_have_last_edge[channel] &&
+        now_us - s_last_edge_us[channel] < s_minimum_edge_interval_us) {
+        portEXIT_CRITICAL_ISR(&s_edge_mux);
+        return;
+    }
+    s_have_last_edge[channel] = true;
+    s_last_edge_us[channel] = now_us;
     edge.edge_index = ++s_edge_indices[channel];
     portEXIT_CRITICAL_ISR(&s_edge_mux);
 
     edge.channel = channel;
-    edge.timestamp_us = (uint64_t)esp_timer_get_time();
+    edge.timestamp_us = now_us;
 
     /* Advance the sequence even if the queue is full; the next record's
        edge_index delta accounts for the missing timestamp records. */
@@ -61,7 +72,8 @@ esp_err_t fan_tach_init(const fan_tach_config_t *config)
     if (config == NULL ||
         config->channel_count != FAN_TACH_MAX_CHANNELS ||
         config->queue_depth == 0u ||
-        config->glitch_filter_ns == 0u) {
+        config->glitch_filter_ns == 0u ||
+        config->minimum_edge_interval_us == 0u) {
         return ESP_ERR_INVALID_ARG;
     }
     if (SOC_PCNT_UNITS_PER_GROUP < FAN_TACH_MAX_CHANNELS) {
@@ -180,6 +192,7 @@ esp_err_t fan_tach_init(const fan_tach_config_t *config)
         }
     }
 
+    s_minimum_edge_interval_us = config->minimum_edge_interval_us;
     s_channel_count = config->channel_count;
     s_initialized = true;
     return ESP_OK;
@@ -203,11 +216,13 @@ esp_err_t fan_tach_read_counts(
     }
 
     for (uint8_t channel = 0; channel < s_channel_count; ++channel) {
+        int count = 0;
         esp_err_t error =
-            pcnt_unit_get_count(s_units[channel], &counts[channel]);
+            pcnt_unit_get_count(s_units[channel], &count);
         if (error != ESP_OK) {
             return error;
         }
+        counts[channel] = (int32_t)count;
         error = pcnt_unit_clear_count(s_units[channel]);
         if (error != ESP_OK) {
             return error;

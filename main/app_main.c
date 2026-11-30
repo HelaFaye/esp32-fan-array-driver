@@ -155,7 +155,8 @@ static void controller_core1_task(void *argument)
             CONFIG_FAN_TACH_GPIO_2, CONFIG_FAN_TACH_GPIO_3
         },
         .queue_depth = CONFIG_FAN_TACH_CAPTURE_QUEUE_DEPTH,
-        .glitch_filter_ns = CONFIG_FAN_TACH_GLITCH_FILTER_NS
+        .glitch_filter_ns = CONFIG_FAN_TACH_GLITCH_FILTER_NS,
+        .minimum_edge_interval_us = CONFIG_FAN_TACH_MIN_EDGE_INTERVAL_US
     };
     error = fan_tach_init(&tach);
     if (error != ESP_OK) {

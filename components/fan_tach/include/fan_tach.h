@@ -22,12 +22,14 @@ typedef struct {
     int gpio_num[FAN_TACH_MAX_CHANNELS];
     uint32_t queue_depth;
     uint32_t glitch_filter_ns;
+    uint32_t minimum_edge_interval_us;
 } fan_tach_config_t;
 
 /*
- * Four independent PCNT units count falling edges. Core-local GPIO ISRs
- * timestamp each accepted falling edge with esp_timer_get_time(), 1 us
- * resolution, and enqueue it for the Core 1 controller task.
+ * Four PCNT units count falling edges with the hardware glitch filter.
+ * Core 1 GPIO ISRs timestamp qualified falling edges and queue events for
+ * the controller. A separate minimum-edge-interval guard rejects implausible
+ * pulses (default 2 ms, corresponding to 15,000 RPM at 2 PPR).
  */
 esp_err_t fan_tach_init(const fan_tach_config_t *config);
 bool fan_tach_read_edge(fan_tach_edge_t *edge);
