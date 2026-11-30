@@ -28,7 +28,7 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 
 ## V1 real-time controller contract
 
-- Core 0: radio/protocol, clock discipline, USB host commands, curves and temperature polling.
+- Core 0: fan-hub SPI-slave protocol, I2SPI lease/clock handling, USB host commands, local curves and temperature polling. Optional ESP-NOW is a secondary transport.
 - Core 1: LEDC, PCNT/tach timestamp queue and speed/phase control task, nominal 1 kHz.
 - One LEDC low-speed timer/channel per fan at 25 kHz and 10-bit resolution.
 - One PCNT unit per fan counting falling tach edges; 1,000 ns default hardware glitch filter plus 2,000 µs default timestamp-ISR minimum-edge guard (configurable).

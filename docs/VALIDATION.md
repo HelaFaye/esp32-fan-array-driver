@@ -12,7 +12,7 @@
 | qemu_esp32 boot smoke | Firmware boots and reports output-disabled hub readiness | CPU/boot/log integration in the pinned emulator |
 | Physical LEDC measurement | Four fan PWM lines measured simultaneously at 25 kHz; duty resolution, jitter, reset state and buffer polarity checked | Actual PWM behavior on the selected carrier |
 | Physical tach measurement | Compare timestamp-derived RPM and PCNT counts against independent tachometer; sweep speed and test filter/noise | Tachometer measurement accuracy for the tested fans |
-| Phase/PLL test | Capture timestamp offsets across two hubs; test local phase loop, clock PLL, RF outliers and master loss | Measured timing error under the tested RF/test conditions |
+| Phase/clock test | Capture timestamp offsets across two I2SPI-selected hubs; test local phase loop, SPI bus contention, request/response jitter, clock drift and master/lease loss; add dedicated FAN_SYNC capture if required | Measured timing error under the tested wired-bus and sync-line conditions |
 | Acoustic A/B | Same fan model, RPM, mounting and microphone gain; compare unsynchronized, RPM-lock and phase profiles | Measured spectral difference for that test setup only |
 
 ## Emulator limitations
@@ -31,7 +31,7 @@ The next emulator step is to add/validate LEDC and PCNT register/peripheral mode
 6. Compare PCNT aggregate counts and timestamp-qualified edge intervals against an external tachometer across the actual operating RPM range. Verify the 1,000 ns hardware filter and 2,000 µs software minimum-edge guard independently.
 7. Tune startup duty, minimum stable RPM/duty, feed-forward, speed PI, duty slew and watchdog behavior on the chosen fans.
 8. Enable the mechanical phase term only after measuring phase gain and confirming target blade pitch. Test two-pulse/revolution ambiguity on odd/even blade counts.
-9. Add Core 0 clock discipline; measure inter-hub offset/drift/jitter with two hubs and the master, including RF congestion, packet loss and reboot/loss cases.
+9. Add I2SPI timestamp exchange and clock discipline; measure inter-hub offset/drift/jitter with two hubs and the Master Router, including bus contention, long transactions, cable changes and lease expiry. Add the dedicated FAN_SYNC conductor if the software path cannot meet the phase budget.
 10. Capture acoustic spectra using fixed mounting, position, gain, RPM and microphone conditions before making any tonal-noise claim.
 
 No physical SuperMini/fan validation has been performed. A software fail-safe duty is not an independent hardware cutoff. QEMU cannot validate fan electrical safety or acoustic cancellation.
