@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #include "driver/ledc.h"
+#include "soc/soc_caps.h"
 
 #if !SOC_LEDC_SUPPORTED
 #error "fan_ledc requires an SoC with LEDC support"
@@ -11,7 +12,6 @@
 
 static bool s_initialized;
 static uint8_t s_channel_count;
-static int s_gpio[FAN_LEDC_CHANNELS];
 
 esp_err_t fan_ledc_init(const fan_ledc_config_t *config)
 {
@@ -72,7 +72,6 @@ esp_err_t fan_ledc_init(const fan_ledc_config_t *config)
         if (error != ESP_OK) {
             return error;
         }
-        s_gpio[channel] = config->gpio_num[channel];
     }
 
     s_channel_count = config->channel_count;

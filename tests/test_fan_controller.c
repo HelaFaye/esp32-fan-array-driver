@@ -1,11 +1,167 @@
 #include "fan_controller.h"
 #include <stdio.h>
-static unsigned fails;
-#define C(x,m) do{if(!(x)){fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,m);++fails;}}while(0)
-static fan_controller_config_t cfg(void){fan_controller_config_t c={.target_rpm=2400,.maximum_rpm=4300,.minimum_stable_rpm=300,.tach_pulses_per_revolution=2,.startup_duty_bp=8000,.minimum_running_duty_bp=2000,.feed_forward_duty_bp=5000,.fail_safe_duty_bp=9500,.kp_duty_bp_per_full_scale_error=4000,.ki_duty_bp_per_full_scale_error_s=1000,.integral_limit_bp=2000,.startup_delay_us=200000,.startup_hold_us=100000,.startup_timeout_us=1500000,.tach_timeout_us=250000,.watchdog_timeout_us=500000,.recovery_hold_us=50000,.update_interval_us=50000,.maximum_duty_slew_bp_per_s=10000};return c;}
-static void t_start(void){fan_controller_config_t c=cfg();fan_controller_t f;fan_controller_output_t o;C(fan_controller_validate_config(&c)==0,"config");c.target_rpm=0;C(fan_controller_validate_config(&c)!=0,"zero target");c=cfg();c.fail_safe_duty_bp=10000;C(fan_controller_validate_config(&c)!=0,"100 pct");c=cfg();c.tach_timeout_us=100000;C(fan_controller_validate_config(&c)!=0,"tach interval timeout");c=cfg();C(fan_controller_init(&f,&c,1000)==0,"init");C(fan_controller_step(&f,100000,&o)==0&&o.status==FAN_CONTROLLER_OFF&&o.commanded_duty_bp==c.minimum_running_duty_bp,"stagger floor");C(fan_controller_step(&f,201000,&o)==0&&o.status==FAN_CONTROLLER_STARTING,"startup");C(fan_controller_observe_tach_edge(&f,100,210000)==1,"base");C(fan_controller_observe_tach_edge(&f,102,235000)==1,"period");C(f.measured_rpm_valid&&f.measured_rpm==2400,"rpm");C(fan_controller_step(&f,301000,&o)==0&&o.status==FAN_CONTROLLER_RUNNING,"hold");}
-static void t_edges(void){fan_controller_config_t c=cfg();fan_controller_t f;C(fan_controller_init(&f,&c,0)==0,"init");C(fan_controller_observe_tach_edge(&f,10,100000)==1,"base");C(fan_controller_observe_tach_edge(&f,14,150000)==1,"gap");C(f.measured_rpm==2400,"dropped records accounted");C(fan_controller_observe_tach_edge(&f,14,160000)==0,"duplicate");C(fan_controller_observe_tach_edge(&f,15,140000)==0,"stale");}
-static void enter_running(fan_controller_t*f,fan_controller_config_t c){fan_controller_output_t o;(void)fan_controller_init(f,&c,0);(void)fan_controller_step(f,50000,&o);(void)fan_controller_observe_tach_edge(f,0,60000);(void)fan_controller_observe_tach_edge(f,2,85000);(void)fan_controller_step(f,200000,&o);}
-static void t_pi(void){fan_controller_config_t c=cfg();fan_controller_t f;fan_controller_output_t o;c.startup_delay_us=0;c.startup_hold_us=0;c.feed_forward_duty_bp=9900;c.kp_duty_bp_per_full_scale_error=9000;c.ki_duty_bp_per_full_scale_error_s=5000;enter_running(&f,c);C(fan_controller_step(&f,250000,&o)==0,"step");C(o.commanded_duty_bp<=9999&&o.commanded_duty_bp>=c.minimum_running_duty_bp,"bounds");C(o.integral_duty_bp<=0,"anti-windup");}
-static void t_faults(void){fan_controller_config_t c=cfg();fan_controller_t f;fan_controller_output_t o;c.startup_delay_us=0;c.startup_hold_us=0;enter_running(&f,c);C(fan_controller_step(&f,400000,&o)==0&&o.status==FAN_CONTROLLER_TACH_TIMEOUT&&o.commanded_duty_bp==c.fail_safe_duty_bp,"tach fail-safe");C(fan_controller_observe_tach_edge(&f,10,410000)==1,"recovery base");C(fan_controller_step(&f,420000,&o)==0&&o.status==FAN_CONTROLLER_RECOVERING,"recovering");C(fan_controller_observe_tach_edge(&f,12,435000)==1,"recovery interval");C(fan_controller_step(&f,500000,&o)==0&&o.status==FAN_CONTROLLER_RUNNING,"recovered");C(fan_controller_init(&f,&c,0)==0,"watchdog init");C(fan_controller_step(&f,50000,&o)==0,"normal");C(fan_controller_step(&f,700000,&o)==0&&o.status==FAN_CONTROLLER_WATCHDOG,"watchdog");C(fan_controller_step(&f,750000,&o)==0&&o.status==FAN_CONTROLLER_WATCHDOG,"latched");C(fan_controller_set_target(&f,2500,750000)==0,"reset");C(fan_controller_step(&f,800000,&o)==0&&o.status==FAN_CONTROLLER_STARTING,"restart");}
-int main(void){t_start();t_edges();t_pi();t_faults();if(fails)return 1;puts("all fan controller tests passed");return 0;}
+
+static unsigned failures;
+#define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL: %s (line %d)\n", m, __LINE__); ++failures; } } while (0)
+
+static fan_controller_config_t config(void)
+{
+    fan_controller_config_t c = {
+        .target_rpm = 2400u, .maximum_rpm = 4300u, .minimum_stable_rpm = 300u,
+        .tach_pulses_per_revolution = 2u,
+        .startup_duty_bp = 8000u, .minimum_running_duty_bp = 2000u,
+        .feed_forward_duty_bp = 5000u, .fail_safe_duty_bp = 9500u,
+        .kp_duty_bp_per_full_scale_error = 4000u,
+        .ki_duty_bp_per_full_scale_error_s = 1000u,
+        .integral_limit_bp = 2000u,
+        .phase_speed_gate_rpm = 40u,
+        .startup_delay_us = 200000u, .startup_hold_us = 100000u,
+        .startup_timeout_us = 1500000u, .tach_timeout_us = 250000u,
+        .watchdog_timeout_us = 500000u, .recovery_hold_us = 50000u,
+        .update_interval_us = 1000u, .maximum_duty_slew_bp_per_s = 10000u
+    };
+    return c;
+}
+
+static void test_startup_stagger_and_rpm(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    CHECK(fan_controller_validate_config(&c) == 0, "valid profile accepted");
+    CHECK(fan_controller_init(&f, &c, 1000u) == 0, "controller initializes");
+    CHECK(fan_controller_step(&f, 100000u, &o) == 0, "stagger step succeeds");
+    CHECK(o.status == FAN_CONTROLLER_OFF && o.commanded_duty_bp == 0u, "fan is off before its spin-up slot");
+    CHECK(fan_controller_step(&f, 201000u, &o) == 0, "activation step succeeds");
+    CHECK(o.status == FAN_CONTROLLER_STARTING && o.commanded_duty_bp == c.startup_duty_bp, "startup boost applied");
+    CHECK(fan_controller_observe_tach_edge(&f, 100u, 210000u) == 1, "first tach edge accepted");
+    CHECK(fan_controller_observe_tach_edge(&f, 102u, 235000u) == 1, "tach interval accepted");
+    CHECK(f.measured_rpm_valid && f.measured_rpm == 2400u, "tach interval converted to RPM");
+    CHECK(fan_controller_step(&f, 301000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING, "startup hold completes");
+}
+
+static void test_zero_target_and_invalid_config(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.target_rpm = 0u;
+    CHECK(fan_controller_validate_config(&c) == 0, "zero RPM is a valid off target");
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "off controller initializes");
+    CHECK(fan_controller_step(&f, 1000u, &o) == 0, "off update succeeds");
+    CHECK(o.status == FAN_CONTROLLER_OFF && o.commanded_duty_bp == 0u, "zero target yields zero duty");
+    c = config();
+    c.fail_safe_duty_bp = 10000u;
+    CHECK(fan_controller_validate_config(&c) != 0, "invalid duty endpoint rejected");
+    c = config();
+    c.tach_timeout_us = 100000u;
+    CHECK(fan_controller_validate_config(&c) != 0, "tach timeout below minimum-speed edge period rejected");
+}
+
+static void test_dropped_edges_and_stale_timestamps(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "controller initializes");
+    CHECK(fan_controller_observe_tach_edge(&f, 10u, 100000u) == 1, "baseline accepted");
+    CHECK(fan_controller_observe_tach_edge(&f, 14u, 150000u) == 1, "edge sequence gap accepted");
+    CHECK(f.measured_rpm == 2400u, "edge-index delta compensates for dropped queue entries");
+    CHECK(fan_controller_observe_tach_edge(&f, 14u, 160000u) == 0, "duplicate index rejected");
+    CHECK(fan_controller_observe_tach_edge(&f, 15u, 140000u) == 0, "stale timestamp rejected");
+}
+
+static void enter_running(fan_controller_t *f, fan_controller_config_t c)
+{
+    fan_controller_output_t o;
+    (void)fan_controller_init(f, &c, 0u);
+    (void)fan_controller_step(f, 1000u, &o);
+    (void)fan_controller_observe_tach_edge(f, 0u, 10000u);
+    (void)fan_controller_observe_tach_edge(f, 2u, 35000u);
+    (void)fan_controller_step(f, 100000u, &o);
+}
+
+static void test_pi_and_anti_windup(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.startup_delay_us = 0u;
+    c.startup_hold_us = 0u;
+    c.feed_forward_duty_bp = 9900u;
+    c.kp_duty_bp_per_full_scale_error = 9000u;
+    c.ki_duty_bp_per_full_scale_error_s = 5000u;
+    enter_running(&f, c);
+    CHECK(fan_controller_step(&f, 150000u, &o) == 0, "PI step succeeds");
+    CHECK(o.commanded_duty_bp <= FAN_CONTROLLER_HW_DUTY_MAX_BP, "PI output within duty bounds");
+    CHECK(o.commanded_duty_bp >= c.minimum_running_duty_bp, "minimum running floor retained");
+    CHECK(o.integral_duty_bp <= 0, "upper-rail anti-windup active");
+}
+
+static void test_phase_modulo_and_blade_pitch_guard(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    c.target_rpm = 3000u;
+    c.blade_count = 7u;
+    c.target_phase_deg_x10 = 257u;
+    c.phase_kp_q16_rpm_per_us = 983u;
+    CHECK(fan_controller_validate_config(&c) == 0, "7-blade half-pitch phase accepted");
+    c.target_phase_deg_x10 = 258u;
+    CHECK(fan_controller_validate_config(&c) != 0, "phase above 180/N rejected");
+    c.target_phase_deg_x10 = 257u;
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "phase controller initializes");
+    CHECK(fan_controller_observe_tach_edge(&f, 0u, 1428u) == 1, "phase baseline accepted");
+    CHECK(fan_controller_observe_tach_edge(&f, 2u, 21428u) == 1, "phase interval accepted");
+    CHECK(f.measured_rpm == 3000u, "phase fixture has target RPM");
+    CHECK(f.phase_error_valid && f.phase_error_us >= -1 && f.phase_error_us <= 1,
+          "half-blade-pitch timestamp has near-zero phase error");
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "second phase controller initializes");
+    CHECK(fan_controller_observe_tach_edge(&f, 0u, 0u) == 1, "zero epoch baseline accepted");
+    CHECK(fan_controller_observe_tach_edge(&f, 2u, 20000u) == 1, "wrapped phase interval accepted");
+    CHECK(f.phase_error_valid && f.phase_error_us < 0,
+          "180-degree tach ambiguity wraps lagging edge to negative error");
+}
+
+static void test_tach_timeout_recovery_and_watchdog(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.startup_delay_us = 0u;
+    c.startup_hold_us = 0u;
+    enter_running(&f, c);
+    CHECK(fan_controller_step(&f, 400000u, &o) == 0, "tach timeout check succeeds");
+    CHECK(o.status == FAN_CONTROLLER_TACH_TIMEOUT && o.commanded_duty_bp == c.fail_safe_duty_bp,
+          "tach timeout uses configured fallback");
+    CHECK(fan_controller_observe_tach_edge(&f, 10u, 410000u) == 1, "recovery baseline accepted");
+    CHECK(fan_controller_step(&f, 420000u, &o) == 0 && o.status == FAN_CONTROLLER_RECOVERING,
+          "recovery boost entered");
+    CHECK(fan_controller_observe_tach_edge(&f, 12u, 435000u) == 1, "recovery interval accepted");
+    CHECK(fan_controller_step(&f, 500000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING,
+          "recovery hold completed");
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "watchdog controller initializes");
+    CHECK(fan_controller_step(&f, 50000u, &o) == 0, "normal step");
+    CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "update-gap watchdog latches");
+    CHECK(fan_controller_step(&f, 750000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "watchdog remains latched");
+    CHECK(fan_controller_set_target(&f, 2500u, 750000u) == 0, "new setpoint resets watchdog");
+    CHECK(fan_controller_step(&f, 800000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "controller restarts");
+}
+
+int main(void)
+{
+    test_startup_stagger_and_rpm();
+    test_zero_target_and_invalid_config();
+    test_dropped_edges_and_stale_timestamps();
+    test_pi_and_anti_windup();
+    test_phase_modulo_and_blade_pitch_guard();
+    test_tach_timeout_recovery_and_watchdog();
+    if (failures != 0u) {
+        fprintf(stderr, "%u controller tests failed\n", failures);
+        return 1;
+    }
+    puts("all fan controller tests passed");
+    return 0;
+}

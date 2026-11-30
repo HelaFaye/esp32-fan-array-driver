@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 set(EXTRA_COMPONENT_DIRS
     "components/fan_timing"
-    "components/fan_mcpwm"
     "components/fan_controller"
+    "components/fan_ledc"
     "components/fan_tach"
 )
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
