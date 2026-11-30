@@ -1,0 +1,41 @@
+menu "Fan array LEDC PWM output"
+
+config FAN_LEDC_OUTPUT_ENABLE
+    bool "Enable four-channel LEDC fan PWM outputs"
+    depends on SOC_LEDC_SUPPORTED
+    default n
+    help
+        V1 uses one ESP32-S3 LEDC timer/channel per fan at 25 kHz and 10-bit
+        resolution. Enable only after reviewing the exact SuperMini GPIO map
+        and the external open-drain PWM buffer/pull-up interface.
+
+config FAN_LEDC_GPIO_0
+    int "Fan 0 PWM GPIO"
+    range 0 48
+    default 4
+    depends on FAN_LEDC_OUTPUT_ENABLE
+config FAN_LEDC_GPIO_1
+    int "Fan 1 PWM GPIO"
+    range 0 48
+    default 5
+    depends on FAN_LEDC_OUTPUT_ENABLE
+config FAN_LEDC_GPIO_2
+    int "Fan 2 PWM GPIO"
+    range 0 48
+    default 6
+    depends on FAN_LEDC_OUTPUT_ENABLE
+config FAN_LEDC_GPIO_3
+    int "Fan 3 PWM GPIO"
+    range 0 48
+    default 7
+    depends on FAN_LEDC_OUTPUT_ENABLE
+
+config FAN_LEDC_OUTPUT_INVERT
+    bool "Invert the LEDC output before the external buffer"
+    default n
+    depends on FAN_LEDC_OUTPUT_ENABLE
+    help
+        The V1 carrier plan uses a non-inverting open-drain buffer. Change
+        this only after checking the complete logic polarity with a scope.
+
+endmenu

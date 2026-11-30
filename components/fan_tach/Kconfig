@@ -1,31 +1,44 @@
-menu "Fan array MCPWM tach capture"
+menu "Fan array PCNT tachometer inputs"
+
 config FAN_TACH_ENABLE
- bool "Enable MCPWM tachometer capture"
- depends on SOC_MCPWM_SUPPORTED
- default n
+    bool "Enable four-channel PCNT tach capture"
+    depends on SOC_PCNT_SUPPORTED
+    default n
+    help
+        V1 uses one PCNT unit per fan for falling-edge pulse counts and a
+        Core 1 GPIO ISR timestamp path for per-edge RPM/phase timing.
+
 config FAN_TACH_GPIO_0
- int "Fan 0 tach input GPIO"
- range -1 48
- default -1
- depends on FAN_TACH_ENABLE
+    int "Fan 0 tach input GPIO"
+    range 0 48
+    default 8
+    depends on FAN_TACH_ENABLE
 config FAN_TACH_GPIO_1
- int "Fan 1 tach input GPIO"
- range -1 48
- default -1
- depends on FAN_TACH_ENABLE
+    int "Fan 1 tach input GPIO"
+    range 0 48
+    default 9
+    depends on FAN_TACH_ENABLE
 config FAN_TACH_GPIO_2
- int "Fan 2 tach input GPIO"
- range -1 48
- default -1
- depends on FAN_TACH_ENABLE
+    int "Fan 2 tach input GPIO"
+    range 0 48
+    default 10
+    depends on FAN_TACH_ENABLE
 config FAN_TACH_GPIO_3
- int "Fan 3 tach input GPIO"
- range -1 48
- default -1
- depends on FAN_TACH_ENABLE
+    int "Fan 3 tach input GPIO"
+    range 0 48
+    default 11
+    depends on FAN_TACH_ENABLE
+
 config FAN_TACH_CAPTURE_QUEUE_DEPTH
- int "Tach ISR queue depth"
- range 32 2048
- default 256
- depends on FAN_TACH_ENABLE
+    int "GPIO ISR edge queue depth"
+    range 32 2048
+    default 256
+    depends on FAN_TACH_ENABLE
+
+config FAN_TACH_GLITCH_FILTER_NS
+    int "PCNT glitch filter (ns)"
+    range 100 10000
+    default 1000
+    depends on FAN_TACH_ENABLE
+
 endmenu

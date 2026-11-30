@@ -1,63 +1,217 @@
 #include "fan_tach.h"
+
 #include <stdint.h>
-#include "driver/mcpwm_cap.h"
+
+#include "driver/gpio.h"
+#include "driver/pulse_cnt.h"
 #include "esp_attr.h"
+#include "esp_intr_alloc.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/queue.h"
 #include "soc/soc_caps.h"
-static QueueHandle_t s_queue;
-static mcpwm_cap_timer_handle_t s_timers[SOC_MCPWM_GROUPS];
-static mcpwm_cap_channel_handle_t s_channels[FAN_TACH_MAX_CHANNELS];
-static uint32_t s_indices[FAN_TACH_MAX_CHANNELS],s_resolution;
-static portMUX_TYPE s_mux=portMUX_INITIALIZER_UNLOCKED;
-static bool s_ready;
-static bool IRAM_ATTR on_capture(mcpwm_cap_channel_handle_t channel,const mcpwm_capture_event_data_t *event,void *ctx)
+
+#if !SOC_PCNT_SUPPORTED
+#error "fan_tach requires an SoC with PCNT support"
+#endif
+
+static QueueHandle_t s_edge_queue;
+static pcnt_unit_handle_t s_units[FAN_TACH_MAX_CHANNELS];
+static pcnt_channel_handle_t s_channels[FAN_TACH_MAX_CHANNELS];
+static uint32_t s_edge_indices[FAN_TACH_MAX_CHANNELS];
+static portMUX_TYPE s_edge_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t s_channel_count;
+static bool s_initialized;
+
+static void IRAM_ATTR tach_falling_edge_isr(void *context)
 {
- (void)channel;const uint8_t ch=(uint8_t)(uintptr_t)ctx;
- if(event==NULL || ch>=FAN_TACH_MAX_CHANNELS || s_queue==NULL)return false;
- fan_tach_edge_t edge;BaseType_t woken=pdFALSE;
- portENTER_CRITICAL_ISR(&s_mux);edge.edge_index=++s_indices[ch];portEXIT_CRITICAL_ISR(&s_mux);
- edge.channel=ch;edge.capture_ticks=event->cap_value;
- (void)xQueueSendFromISR(s_queue,&edge,&woken);
- return woken==pdTRUE;
+    const uint8_t channel = (uint8_t)(uintptr_t)context;
+    if (channel >= FAN_TACH_MAX_CHANNELS || s_edge_queue == NULL) {
+        return;
+    }
+
+    fan_tach_edge_t edge;
+    BaseType_t higher_priority_task_woken = pdFALSE;
+
+    portENTER_CRITICAL_ISR(&s_edge_mux);
+    edge.edge_index = ++s_edge_indices[channel];
+    portEXIT_CRITICAL_ISR(&s_edge_mux);
+
+    edge.channel = channel;
+    edge.timestamp_us = (uint64_t)esp_timer_get_time();
+
+    /* Advance the sequence even if the queue is full; the next record's
+       edge_index delta accounts for the missing timestamp records. */
+    (void)xQueueSendFromISR(
+        s_edge_queue,
+        &edge,
+        &higher_priority_task_woken);
+
+    if (higher_priority_task_woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
 }
-esp_err_t fan_tach_init(const fan_tach_config_t *c)
+
+esp_err_t fan_tach_init(const fan_tach_config_t *config)
 {
- if(s_ready)return ESP_ERR_INVALID_STATE;
- if(c==NULL || c->channel_count<3u || c->channel_count>FAN_TACH_MAX_CHANNELS || c->queue_depth==0u)return ESP_ERR_INVALID_ARG;
- const uint8_t groups=(uint8_t)((c->channel_count+2u)/3u);
- if(groups>SOC_MCPWM_GROUPS)return ESP_ERR_NOT_SUPPORTED;
- for(uint8_t i=0;i<c->channel_count;i++){
-  if(c->gpio_num[i]<0 || c->gpio_num[i]>48)return ESP_ERR_INVALID_ARG;
-  for(uint8_t j=0;j<i;j++)if(c->gpio_num[i]==c->gpio_num[j])return ESP_ERR_INVALID_ARG;
- }
- s_queue=xQueueCreate(c->queue_depth,sizeof(fan_tach_edge_t));if(s_queue==NULL)return ESP_ERR_NO_MEM;
- for(uint8_t g=0;g<groups;g++){
-  const mcpwm_capture_timer_config_t cfg={.group_id=g,.clk_src=MCPWM_CAPTURE_CLK_SRC_DEFAULT,
-   /* ESP32-S3 uses APB capture clock; requested resolution is ignored. */
-   .resolution_hz=0u,.flags={.allow_pd=0}};
-  esp_err_t e=mcpwm_new_capture_timer(&cfg,&s_timers[g]);if(e!=ESP_OK)return e;
-  uint32_t actual=0u;e=mcpwm_capture_timer_get_resolution(s_timers[g],&actual);
-  if(e!=ESP_OK || actual==0u)return e==ESP_OK?ESP_FAIL:e;
-  if(s_resolution==0u)s_resolution=actual;else if(s_resolution!=actual)return ESP_ERR_NOT_SUPPORTED;
- }
- for(uint8_t g=0;g<groups;g++){
-  esp_err_t e=mcpwm_capture_timer_enable(s_timers[g]);if(e!=ESP_OK)return e;
-  e=mcpwm_capture_timer_start(s_timers[g]);if(e!=ESP_OK)return e;
- }
- for(uint8_t i=0;i<c->channel_count;i++){
-  const mcpwm_capture_channel_config_t cfg={.gpio_num=c->gpio_num[i],.intr_priority=0,.prescale=1u,
-   .flags={.pos_edge=1,.neg_edge=0,.pull_up=0,.pull_down=0,.invert_cap_signal=0,.io_loop_back=0}};
-  const uint8_t group=i/3u;esp_err_t e=mcpwm_new_capture_channel(s_timers[group],&cfg,&s_channels[i]);
-  if(e!=ESP_OK)return e;
-  const mcpwm_capture_event_callbacks_t cb={.on_cap=on_capture};
-  e=mcpwm_capture_channel_register_event_callbacks(s_channels[i],&cb,(void *)(uintptr_t)i);
-  if(e!=ESP_OK)return e;
-  e=mcpwm_capture_channel_enable(s_channels[i]);if(e!=ESP_OK)return e;
- }
- s_ready=true;return ESP_OK;
+    if (s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (config == NULL ||
+        config->channel_count != FAN_TACH_MAX_CHANNELS ||
+        config->queue_depth == 0u ||
+        config->glitch_filter_ns == 0u) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (SOC_PCNT_UNITS_PER_GROUP < FAN_TACH_MAX_CHANNELS) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    uint64_t pin_mask = 0u;
+    for (uint8_t channel = 0; channel < config->channel_count; ++channel) {
+        const int gpio = config->gpio_num[channel];
+        if (gpio < 0 || gpio > 48) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        for (uint8_t other = 0; other < channel; ++other) {
+            if (gpio == config->gpio_num[other]) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+        pin_mask |= (UINT64_C(1) << gpio);
+    }
+
+    s_edge_queue = xQueueCreate(
+        config->queue_depth,
+        sizeof(fan_tach_edge_t));
+    if (s_edge_queue == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    const gpio_config_t gpio_configure = {
+        .pin_bit_mask = pin_mask,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_NEGEDGE
+    };
+    esp_err_t error = gpio_config(&gpio_configure);
+    if (error != ESP_OK) {
+        return error;
+    }
+
+    for (uint8_t channel = 0; channel < config->channel_count; ++channel) {
+        const pcnt_unit_config_t unit_config = {
+            .low_limit = -1,
+            .high_limit = 32767,
+            .intr_priority = 0,
+            .flags = {.accum_count = 0}
+        };
+        error = pcnt_new_unit(
+            &unit_config,
+            &s_units[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+
+        const pcnt_glitch_filter_config_t filter = {
+            .max_glitch_ns = config->glitch_filter_ns
+        };
+        error = pcnt_unit_set_glitch_filter(
+            s_units[channel],
+            &filter);
+        if (error != ESP_OK) {
+            return error;
+        }
+
+        const pcnt_chan_config_t channel_config = {
+            .edge_gpio_num = config->gpio_num[channel],
+            .level_gpio_num = -1
+        };
+        error = pcnt_new_channel(
+            s_units[channel],
+            &channel_config,
+            &s_channels[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+
+        error = pcnt_channel_set_edge_action(
+            s_channels[channel],
+            PCNT_CHANNEL_EDGE_ACTION_HOLD,
+            PCNT_CHANNEL_EDGE_ACTION_INCREASE);
+        if (error != ESP_OK) {
+            return error;
+        }
+
+        error = pcnt_unit_enable(s_units[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+        error = pcnt_unit_clear_count(s_units[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+        error = pcnt_unit_start(s_units[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+    }
+
+    /*
+     * Install from the Core 1 task so the GPIO interrupt service is allocated
+     * to the real-time core, not app_main/Core 0. Level 3 and IRAM keep the
+     * edge timestamp path short and independent of normal flash execution.
+     */
+    error = gpio_install_isr_service(
+        ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3);
+    if (error != ESP_OK) {
+        return error;
+    }
+
+    for (uint8_t channel = 0; channel < config->channel_count; ++channel) {
+        error = gpio_isr_handler_add(
+            config->gpio_num[channel],
+            tach_falling_edge_isr,
+            (void *)(uintptr_t)channel);
+        if (error != ESP_OK) {
+            return error;
+        }
+    }
+
+    s_channel_count = config->channel_count;
+    s_initialized = true;
+    return ESP_OK;
 }
+
 bool fan_tach_read_edge(fan_tach_edge_t *edge)
-{return s_ready && edge!=NULL && xQueueReceive(s_queue,edge,0)==pdTRUE;}
-uint32_t fan_tach_resolution_hz(void){return s_resolution;}
+{
+    return s_initialized &&
+        edge != NULL &&
+        xQueueReceive(s_edge_queue, edge, 0) == pdTRUE;
+}
+
+esp_err_t fan_tach_read_counts(
+    int32_t counts[FAN_TACH_MAX_CHANNELS])
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (counts == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    for (uint8_t channel = 0; channel < s_channel_count; ++channel) {
+        esp_err_t error =
+            pcnt_unit_get_count(s_units[channel], &counts[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+        error = pcnt_unit_clear_count(s_units[channel]);
+        if (error != ESP_OK) {
+            return error;
+        }
+    }
+    return ESP_OK;
+}
