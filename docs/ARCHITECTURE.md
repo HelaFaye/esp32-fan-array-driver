@@ -1,75 +1,95 @@
 # System architecture
 
-_Status: implementation architecture; physical interfaces remain provisional._
+_Status: firmware V1 integration in progress; hardware and acoustic claims remain unvalidated._
 
-## 1. Hub topology
+## 1. Governing system target
 
-The first reference hub is an **ESP32-S3 SuperMini** managing **four fans** (the MCPWM output layer also retains three-channel support). The first hub supports four logical fan channels, with three-channel operation also supported. Each hub is an independent timing and safety domain.
+The governing product target is a modular, deterministic 64-channel 4-pin PWM fan controller. The full topology in the original handoff is one dual-MCU Master Router (ESP32-C5 + ESP32-S3) and eight ESP32-S3 fan hubs, each with eight channels. The recommended first hardware milestone is deliberately smaller: a four-port V1 hub. Two four-port hubs plus one Master Router provide an eight-fan testbed for wireless clock alignment and acoustic phase-stagger experiments before the eight-port high-current design.
 
-A larger cooling system is built by adding another hub for each additional group of three or four fans. A supervisory application may coordinate configuration, monitoring, and a shared playback timeline, but must not be in the local cooling control loop.
+The current firmware work targets an **ESP32-S3 SuperMini-based four-port hub**. The SuperMini is a development/control module; the fan power, protection and signal-conditioning circuitry lives on a separate carrier PCB.
 
-| Layer | Responsibility |
-|---|---|
-| Supervisory host | Configuration, visualization, logging, acoustic calibration, MIDI-file loading, group-level playback orchestration |
-| ESP32-S3 hub | Local clock, synchronized PWM phase plan, scheduled setpoint updates, tachometer acquisition, per-fan health, thermal/fault override |
-| Fan endpoint | The physical output/tach channel, either directly driven by the hub or exposed through a fan module |
-| I2SPI expansion | Selects one remote fan endpoint for SPI data transactions; scales the number of endpoints without requiring one hub GPIO chip-select per endpoint |
+## 2. Functional partition
 
-The initial configuration is one ESP32-S3 SuperMini hub plus four fans. Each hub owns its local RPM loop and remains operational without a supervisory host or peer hubs. Inter-hub messaging is a supervisory setpoint/telemetry/clock plane, not part of local cooling feedback. Wi-Fi/ESP-NOW, I2SPI-based wiring and Ethernet/PoE are separate transport options.
+| Domain | MCU / core | Responsibilities |
+|---|---|---|
+| Hub real-time control | ESP32-S3 Core 1 | Four independent LEDC PWM channels, four PCNT tach counters, falling-edge GPIO timestamp ISR, 1 kHz speed/phase controller, local fault state |
+| Hub protocol / housekeeping | ESP32-S3 Core 0 | Planned ESP-NOW, clock PLL, USB-C CDC/WebHID parser, local NVS curves, temperature polling, telemetry |
+| Master real-time coordinator | Master Router ESP32-S3 | Master 64-bit microsecond clock, two-step ESP-NOW sync, setpoint/phase distribution, optional direct USB host interface |
+| Master network/UI processor | Master Router ESP32-C5 | 5 GHz Wi-Fi 6 network/UI, REST/WebSocket/MQTT, OTA/orchestration; isolates network traffic from hub real-time loops |
 
-## 2. Local real-time domain
+Only the hub Core 1 control path is implemented in the current firmware slice. Core 0 ESP-NOW/USB/sensor tasks and the two-MCU Master Router remain planned.
 
-The hub owns a monotonic 64-bit microsecond timebase. A timing core converts a desired phase fraction to timer ticks and maintains a bounded, stable event queue ordered by absolute deadline. The hardware backend must apply all members of a synchronized update at a defined timer boundary, not by issuing sequential GPIO writes from a task.
+## 3. Four-port V1 peripheral allocation
 
-The hardware-independent timing and fixed-point PI controller cores are host-testable. The opt-in ESP-IDF backend allocates one PWM timer/operator/comparator/generator per fan and uses a shared external GPIO sync input for phase setup across MCPWM groups. Duty requests are staged for each channel's next timer-zero event without re-triggering phase sync. The tach backend allocates three MCPWM capture channels in group 0 and the fourth in group 1. ESP-IDF's requested capture resolution is not trusted on ESP32-S3; firmware queries the actual APB-derived resolution. PWM and controller tasks remain disabled by default.
+| Function | V1 allocation | Purpose |
+|---|---|---|
+| Fan PWM | LEDC low-speed timer 0–3 and channel 0–3; one independent timer/channel per fan | 25.0 kHz carrier, 10-bit duty resolution |
+| Fan tach | PCNT unit 0–3, one per fan | Count falling tach edges; apply 1,000 ns default glitch filter |
+| Rotor phase timestamp | GPIO negative-edge interrupt on each tach line | Timestamp accepted tach edges with the local microsecond timebase |
+| Real-time loop | FreeRTOS task pinned to Core 1 | Nominal 1 kHz per-fan controller update |
+| Host / radio / sensors | Reserved for Core 0 | No network or host work belongs in the Core 1 control loop |
 
-The ESP32-S3 has two MCPWM peripherals; the Technical Reference Manual describes three PWM timers and three PWM operators per MCPWM peripheral. ESP-IDF 5.5 documents timer synchronization with configurable phase and GPIO/timer sync sources. These capabilities are a strong fit for the local phase engine, but a four-channel configuration across both MCPWM groups must be verified on hardware. Cross-group sync sources are independent, so do not assume a single internal sync object spans both groups. An externally routed sync edge may be needed if the selected implementation uses both groups.
+The ESP32-S3 LEDC capability is four timers and eight channels; the four-port V1 uses one timer/channel pair per fan so the four carrier frequencies can later be changed independently for the optional motor-coil acoustic profile. ESP32-S3 has four PCNT units, permitting one counter per tach input. <Cite refs={["turn392984search0","turn327420search2"]} />
 
-References:
-- [ESP-IDF 5.5 ESP32-S3 MCPWM guide](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32s3/api-reference/peripherals/mcpwm.html)
-- [ESP32-S3 Technical Reference Manual, MCPWM chapter](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf)
+**Tach measurement uses two parallel hardware/software paths.** PCNT counts the falling edges and provides aggregate count diagnostics. The GPIO ISR timestamps individual falling edges for RPM interval and mechanical phase calculation. The control loop does not synthesize tach samples from its 1 kHz update tick. When the bounded event queue drops an entry, the ISR edge index still advances; the next received edge's index delta lets the controller account for the missing observations in its RPM interval estimate.
 
-## 3. Phase semantics
+## 4. Speed and rotor-phase control
 
-The phase value is a normalized fraction of the configured PWM period, represented as Q0.16. Phase 0 is the reference edge; 0x4000, 0x8000, and 0xC000 are quarter-cycle, half-cycle, and three-quarter-cycle offsets. A helper can distribute N channels evenly.
+Each port has an independent controller state and target RPM. The V1 configuration assumes a common fan characterization profile (maximum/minimum stable RPM, pulses per revolution, startup/feed-forward/fallback duty and speed PI gains) for four identical fans, with per-port targets and startup delays. Mixed fan models need per-port characterization and configuration.
 
-This is **control-waveform phase staggering**. It does not synchronize fan rotor positions, BLDC commutation, or mechanical blade position. Nor does it guarantee a reduction in supply-current ripple: that depends on the fan's electrical interface and internal power stage and must be measured.
+The portable controller implements:
+- RPM from tach edge-index delta and elapsed microseconds;
+- startup delay, startup boost, RPM qualification hold and timeout;
+- normalized fixed-point PI speed control;
+- conditional integral anti-windup and duty slew limiting;
+- tach-loss timeout, startup-duty recovery and recovery qualification;
+- control-task update-gap watchdog; and
+- optional phase-error term that is enabled only with a blade count, target phase, RPM speed gate and non-zero calibrated phase gain.
 
-A PWM period, polarity, duty interpretation, safe idle level, and electrical output stage are properties of the selected fan and driver circuit. No 25 kHz or other frequency is hard-coded as a hardware fact in this prototype.
+The handoff notes that conventional four-pin PC fans commonly provide two tach pulses per revolution. That leaves a 180-degree mechanical ambiguity. For odd blade counts, requested offsets should be constrained to the specified half-pitch range, (0 ldots 180^circ/N_{blades}), so the selected target is meaningful under either tach edge. The firmware enforces this range when phase control is configured. Phase correction defaults disabled; the gain must be measured/tuned and must not be inferred from a blade count alone.
 
-## 4. Multi-hub transports
+Local tach timestamps are not globally synchronized yet. Cross-hub mechanical phase alignment requires the planned Core 0 software PLL and Master Router clock distribution. The current phase loop can only be treated as local-clock feedback until that work and physical timing measurements exist.
 
-See [MULTI_HUB_TRANSPORTS.md](MULTI_HUB_TRANSPORTS.md). Wi-Fi is the first no-add-on wireless candidate. I2SPI provides a wired selector/data-plane reference but needs a project-specific fan-hub command and timing protocol. PoE is a larger-array option requiring external SPI Ethernet and a separate compliant Powered Device/power-conversion design; it is not a built-in SuperMini feature.
+## 5. PWM and acoustic modes
 
-## 5. I2SPI scale-out
+The 25 kHz LEDC carrier is the first 4-pin fan-control mode. The carrier remains above the nominal human-audible band; actual fan compliance and acoustic behavior must be checked against the selected fan's datasheet and measured on the bench.
 
-I2SPI v3 contributes a one-hot target-selection mechanism: a shared I2C control address selects one node/channel, then the host uses a shared SPI data bus to communicate with the selected target. The reference implementation defines up to 15 node IDs and 16 channels per node, while practical throughput, cable loading, and node hardware impose lower limits.
+The original design has three separate noise-mitigation goals:
+1. PWM switching carrier above the audible band.
+2. Beat-frequency reduction by locking fan RPM targets.
+3. Blade-pass tonal reduction through mechanical rotor-phase offsets.
 
-The current I2SPI v3 protocol selects targets and gates chip-select/SCL paths. It does not define fan PWM registers, tach telemetry, timed output commits, MIDI events, or a common clock across fan endpoints. Those belong to this project's fan-specific SPI protocol.
+These are not the same control variable. The 25 kHz PWM waveform is an electrical command; rotor phase is inferred from tach timestamps. A software phase schedule log is not proof that the rotor has reached its target phase, and equal RPM is not phase lock.
 
-A fan-control endpoint behind I2SPI must expose a suitable SPI target that can receive fan-control commands and locally execute scheduled outputs, or the hardware must provide an equivalent control path. The exact node MCU/output-stage design is still open. Do not assume the reference ATtiny412 sensor-node board can generate fan PWM; it is a sensor selection node and its documented reference MCU does not provide the required SPI slave function.
+RPM dithering, aerodynamic MIDI, and motor-coil PWM audio are future profiles. The independent LEDC timer allocation preserves the possibility of per-fan carrier changes, but the audio features and their thermal/current safety interlocks are not implemented.
 
-The reference I2SPI v3 cable pinout and electrical assumptions are not automatically approved for a fan harness. Fan motor power, switching noise, cable gauge, protection, and return-current paths require a separate electrical design.
+## 6. Four-port carrier electrical boundary
 
-Reference implementation/specification:
-- [SlimeVR-Tracker-ESP I2SPI v3 specification](https://github.com/SlimeVR/SlimeVR-Tracker-ESP/blob/main/docs/I2SPI.md)
-- [I2SPI shared protocol constants](https://github.com/SlimeVR/SlimeVR-Tracker-ESP/blob/main/src/sensorinterface/ATTinyCSProtocol.h)
-- [qemu_esp32 I2SPI model and qtests](https://github.com/HelaFaye/qemu_esp32/blob/master/patches/espressif-qemu/0030-icm45686-spi-and-i2spi-chain-SlimeVR-s-IMUs-on-I2SPI.patch)
+The reference V1 mapping in the original handoff is PWM GPIO4–7 and tach GPIO8–11. GPIO19/20 are reserved for native USB-C data. GPIO0 is the BOOT/strapping button candidate; GPIO1/2 are proposed for TMP102 I2C; GPIO48 is commonly routed to the onboard RGB LED. The exact SuperMini clone, flash/PSRAM package and exposed header wiring must be verified before locking the carrier PCB.
 
-## 6. Multi-hub synchronization
+The 12 V fan rail is independent of the MCU logic rail. The proposed V1 signal conditioning is:
+- fan tach open-collector output with a 10 kΩ pull-up to 3.3 V;
+- 100 Ω series resistor and 1 nF filter at the MCU tach input;
+- non-inverting open-drain PWM buffer (for example SN74LVC07A) between LEDC logic and fan Pin 4; and
+- appropriate fan-port current protection and bulk/local decoupling.
 
-Each hub has its own local clock and phase domain. A common MIDI timeline across hubs requires a clock-distribution design with bounded offset and drift. I2SPI v3 does not provide this. Candidates include a dedicated shared sync edge with hardware capture or a network time-sync protocol with measured error bounds. Neither is selected yet.
+Do not connect fan motor current to the SuperMini. Verify the exact fan tach output, PWM pull-up, buffer topology, inrush current and supply budget before power-on. The V1 USB-C PD proposal is a 12 V input rail with a separately regulated 3.3 V logic supply; PD negotiation and aggregate fan startup current require measurement.
 
-A hub must remain safe and operational if the supervisory host or another hub disappears. Group-level playback may stop or degrade, but local cooling must not.
+## 7. Standalone operation and safety priority
 
-## 7. Safety priority
+The final hub is intended to keep local fan control operating when the Master Router or host is offline. The planned behavior is local NVS fan curves and temperature inputs (TMP102 plus external NTCs), with a communications-loss timeout returning to standalone curve control. This is not implemented in the current firmware increment.
 
-Priority order is:
+Safety priority remains:
+1. hardware fan-power protection and independent fault response;
+2. local temperature policy and validated RPM/duty envelope;
+3. tach/stall detection and communications-loss behavior;
+4. user RPM and phase requests; then
+5. MIDI/acoustic requests.
 
-1. Hardware fault handling and fan electrical protection.
-2. Local thermal policy and minimum/maximum validated operating envelope.
-3. Tach/stall detection and communications-loss handling.
-4. User speed requests and phase schedule.
-5. MIDI/acoustic playback.
+A software fallback duty is not an independent hardware safety cutoff. Audio requests may not force a fan below a validated cooling minimum or outside its electrical/thermal limits.
 
-Audio requests may never force a fan below its validated cooling minimum or outside its electrical/thermal limits. A fault or cooling override cancels or suspends the affected audio event and applies the locally validated cooling response.
+## 8. Inter-hub communications
+
+The planned wireless plane is ESP-NOW on the hubs' ESP32-S3 2.4 GHz radios. The Master Router's ESP32-C5 owns 5 GHz Wi-Fi 6 networking and UI; it bridges configuration/telemetry to the S3 coordinator over a 20 MHz SPI link and request/data-ready GPIOs. I2SPI remains an optional wired selection/data path; a project-specific hub command, lease and clock protocol is still required. PoE is a possible later fixed-installation option that needs external Ethernet and a standards-compliant PoE PD/power front end.
+
+See [MULTI_HUB_TRANSPORTS.md](MULTI_HUB_TRANSPORTS.md) for packet, clock, security and transport milestones.

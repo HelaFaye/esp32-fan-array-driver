@@ -1,36 +1,37 @@
 # Validation plan
 
-## Current software tests
+## Current software test matrix
 
 | Test layer | Verification | Claim allowed |
 |---|---|---|
-| Native C timing tests | Phase fractions, 3/4-channel staggering, PWM tick conversion, event ordering/capacity, MIDI frequency and blade-pass estimate | Deterministic portable timing math for tested inputs |
-| Native C controller tests | RPM from edge-index/timestamp deltas, startup timing, fixed-point PI, anti-windup, duty slew, tach timeout/recovery and update-gap watchdog | Host-tested controller state machine; not fan tuning or physical safety validation |
-| MCPWM backend build | ESP-IDF build compiles the optional MCPWM timer/operator/comparator/generator and shared-sync path; disabled by default | Driver API and firmware integration compile; not waveform verification |
-| MCPWM profile validation | Full startup profile and each duty-only vector are range-checked before comparator updates; exact 0% and 100% remain rejected | Input range validation; per-channel timer-zero commits are not a cross-channel atomic latch |
-| ESP-IDF build | ESP32-S3 firmware against ESP-IDF 5.5.6 | Firmware build compatibility |
-| qemu_esp32 boot smoke test | Real ESP32-S3 image boots and logs hub readiness | CPU/boot/log path works in the pinned emulator |
-| MCPWM capture build | Four tach capture inputs are allocated as 3+1 across the two ESP32-S3 MCPWM groups, using the queried APB capture resolution | ESP-IDF driver integration only; no physical tach signal validation |
-| qemu_esp32 I2SPI qtests | Existing I2SPI selection model tests | The emulator's selection-plane model behaves as those qtests specify |
-| MCPWM QEMU work (planned) | PWM edges and phase measured in VCD | Only after MCPWM model and its qtests exist |
-| Hardware tests | Logic analyzer, tachometer, oscilloscope, current/power analyzer, microphone/spectrum analysis | Physical PWM phase, fan response, acoustic playback, safety behavior |
+| Native C timing tests | Phase fractions, fan-count staggering helper, event queue ordering/capacity and MIDI pitch helpers | Deterministic portable timing math for tested inputs |
+| Native C controller tests | Tach RPM from edge-index/timestamp delta, queue-drop accounting, startup/spin-up delay, zero target, fixed-point PI, anti-windup, duty slew, optional phase wrap/blade-pitch guard, tach timeout/recovery and update watchdog | Host-tested controller state machine; not fan tuning or physical safety |
+| LEDC adapter build | Four independent low-speed timer/channel resources at 25 kHz and 10-bit; per-channel duty and frequency API | ESP-IDF LEDC API integration compiles; not PWM waveform verification |
+| PCNT/GPIO tach build | Four PCNT units, falling-edge counts, 1,000 ns filter and GPIO ISR timestamp queue | ESP-IDF peripheral integration compiles; not tach electrical validation |
+| ESP-IDF build | ESP32-S3 image against ESP-IDF 5.5.6 | Firmware build compatibility |
+| qemu_esp32 boot smoke | Firmware boots and reports output-disabled hub readiness | CPU/boot/log integration in the pinned emulator |
+| Physical LEDC measurement | Four fan PWM lines measured simultaneously at 25 kHz; duty resolution, jitter, reset state and buffer polarity checked | Actual PWM behavior on the selected carrier |
+| Physical tach measurement | Compare timestamp-derived RPM and PCNT counts against independent tachometer; sweep speed and test filter/noise | Tachometer measurement accuracy for the tested fans |
+| Phase/PLL test | Capture timestamp offsets across two hubs; test local phase loop, clock PLL, RF outliers and master loss | Measured timing error under the tested RF/test conditions |
+| Acoustic A/B | Same fan model, RPM, mounting and microphone gain; compare unsynchronized, RPM-lock and phase profiles | Measured spectral difference for that test setup only |
 
-## QEMU limits
+## Emulator limitations
 
-The pinned qemu_esp32 revision includes an I2SPI selection model and an I2SPI qtest suite for ICM-45686 sensor chains. It does not yet model MCPWM output waveforms. The S3 board documentation also records LEDC register writes but no LEDC waveform on GPIO. Therefore the current emulator can boot the hub firmware and exercise existing digital peripherals, but cannot certify PWM phase, duty edge placement, fan response, or acoustic output.
+The pinned qemu_esp32 S3 model can boot the firmware and exercises some emulated peripheral paths, but it does not provide a validated LEDC waveform on output GPIO. QEMU boot success cannot validate 25 kHz PWM timing, 10-bit duty accuracy, 4-channel update skew, PCNT glitch filtering, GPIO ISR latency, tach wiring or fan response.
 
-The next emulator work item is an ESP32-S3 MCPWM model that exposes timer, operator, comparator, generator, GPIO routing, sync, and capture behavior sufficiently for firmware integration. The hub backend currently leaves outputs disabled in QEMU because that model does not yet exist. The model must be checked against ESP-IDF register/API behavior and qtests, then validated against real captures.
+The next emulator step is to add/validate LEDC and PCNT register/peripheral models with qtests and GPIO waveform/capture coverage. Until then, firmware-QEMU CI is a build-and-boot gate, not a waveform gate.
 
 ## Hardware gates
 
-1. Record exact ESP32-S3 board/module revision, GPIO routing, strapping pins, and peripheral conflicts.
-2. Confirm which MCPWM timers/groups and sync sources can drive all four channels with the required phase relationship; measure cross-group synchronization if used.
-3. Verify fan PWM electrical interface, frequency range, polarity, pull-up/open-drain requirements, tach output type, pulse count per revolution, startup behavior, and safe operating limits from the exact fan datasheets.
-4. Validate any fan output transistor/buffer, protection, ground return, and isolation.
-5. Measure PWM frequency/duty/phase across all channels simultaneously.
-6. Measure tach RPM against an independent optical tachometer over the full operating range.
-7. Measure acoustic spectrum and note response; generate a per-fan calibrated MIDI map.
-8. Prove fan-local response to hub reset, host loss, tach loss, and over-temperature with fan power/current limited during bring-up.
-9. Run simultaneous audio/cooling tests and prove thermal override always wins.
+1. Identify the exact SuperMini manufacturer/revision and confirm the proposed GPIO4–7 / GPIO8–11 assignment by continuity.
+2. Validate the 12 V carrier supply, PD contract, per-port protection, startup-current margin, power-good sequencing and common ground.
+3. Verify fan Pin 4 PWM buffer topology/polarity and 5 V pull-up handling; ensure no 5 V path reaches the MCU.
+4. Verify tach is open-collector/open-drain, pull up to 3.3 V, and measure the 100 Ω / 1 nF filtering effect.
+5. Check 25.0 kHz LEDC frequency and duty at all four fan headers simultaneously, including reset/boot and duty transitions.
+6. Compare PCNT counts and edge timestamps against an external tachometer across the actual operating RPM range.
+7. Tune startup duty, minimum stable RPM/duty, feed-forward, speed PI, duty slew and watchdog behavior on the chosen fans.
+8. Enable the mechanical phase term only after measuring phase gain and confirming target blade pitch. Test two-pulse/revolution ambiguity on odd/even blade counts.
+9. Add Core 0 clock discipline; measure inter-hub offset/drift/jitter with two hubs and the master, including RF congestion, packet loss and reboot/loss cases.
+10. Capture acoustic spectra using fixed mounting, position, gain, RPM and microphone conditions before making any tonal-noise claim.
 
-The current reference platform is the ESP32-S3 SuperMini. Board clones vary; verify the exact board revision and GPIO map using BOARD_PROFILE_ESP32_S3_SUPERMINI.md. Tach signals require conditioning/level shifting appropriate to the fan. The configured fallback duty is a software command, not an independent hardware safety mechanism. No fan hardware should be connected based solely on the software scaffold or QEMU results.
+No physical SuperMini/fan validation has been performed. A software fail-safe duty is not an independent hardware cutoff. QEMU cannot validate fan electrical safety or acoustic cancellation.

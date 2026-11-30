@@ -1,0 +1,107 @@
+# Four-port V1 fan controller firmware
+
+**Reference target:** ESP32-S3 SuperMini  
+**SDK:** ESP-IDF 5.5.6  
+**Current implementation branch:** `wip/fan-rpm-controller`  
+**Firmware implementation:** `main/app_main.c`, `components/fan_ledc`, `components/fan_tach`, `components/fan_controller`
+
+## 1. Real-time partition
+
+The original plan separates the two ESP32-S3 cores:
+- Core 0 is reserved for future Wi-Fi/ESP-NOW, clock discipline, USB-C commands, NVS fan curves and temperature/sensor housekeeping.
+- Core 1 runs the real-time fan controller and tach edge processing.
+
+The current application pins its controller task to Core 1. The GPIO interrupt service is installed from that task so its interrupt service is allocated to the same core during initialization. Core 0 currently idles; radio, USB application protocol, NVS curves and sensors are future work.
+
+The intended controller period is 1 ms (1 kHz). `sdkconfig.defaults` requests a 1 kHz FreeRTOS tick; the application uses `vTaskDelayUntil`. This is the scheduling target, not a measured worst-case execution/jitter guarantee. Core affinity and hardware offload reduce contention but do not prove zero interrupt latency.
+
+## 2. Four independent LEDC PWM outputs
+
+The V1 maps GPIO4–7 to four fan PWM signals. Each fan uses its own LEDC low-speed timer and channel:
+- carrier frequency: 25,000 Hz;
+- duty resolution: 10 bits (0–1023);
+- clock source: APB;
+- initial duty: zero; and
+- runtime duty: one independent 10-bit request per fan.
+
+This allocation fits the ESP32-S3's four LEDC timers and eight channels. The timers are independent so the later motor-coil acoustic profile can vary a fan's carrier without retuning every other port. The V1 cooling mode is 25 kHz; audible-carrier modes are not implemented. <Cite refs={["turn392984search0"]} />
+
+The controller represents duty in basis points (0–10000); the hardware adapter converts the request to 10-bit counts. LEDC channel updates take effect on the next PWM cycle. The four writes are sequential software API calls, not a proven simultaneous four-channel latch. A synchronized multi-channel PWM commit is not currently claimed.
+
+The LEDC output is a logic signal. The carrier PCB must buffer it through the reviewed open-drain interface (the handoff proposes an SN74LVC07A class buffer) so the fan header's 5 V pull-up cannot back-feed the ESP32 GPIO. Verify output polarity with the exact circuit.
+
+## 3. PCNT pulse counting plus GPIO edge timestamping
+
+V1 maps GPIO8–11 to four fan tach inputs. The ESP32-S3 has four PCNT units, so the driver allocates one unit per fan. Each unit:
+- counts falling edges;
+- holds on rising edges;
+- uses a 1,000 ns default maximum glitch width (Kconfig configurable); and
+- is read and cleared periodically for aggregate pulse-count diagnostics.
+
+A separate GPIO negative-edge ISR timestamps every tach edge with `esp_timer_get_time()` and enqueues `{channel, edge_index, timestamp_us}` to a bounded FreeRTOS queue. The edge index advances before queue insertion, even if the queue is full. That lets the RPM estimator use the edge-index delta to account for tach events whose timestamps were dropped from the queue.
+
+The controller derives RPM from:
+[
+RPM = rac{60{,}000{,}000 cdot Delta edges}
+{PPR cdot Delta t_{mu s}}
+]
+where PPR is the characterized tach pulses per revolution. The V1 handoff assumes two pulses/revolution; confirm this from each exact fan datasheet and bench capture. PCNT aggregate counts are diagnostic and are not substituted for the per-edge timestamp stream used by speed/phase feedback. <Cite refs={["turn327420search2","turn327420search3"]} />
+
+The planned tach interface is open-collector with a 10 kΩ pull-up to 3.3 V, 100 Ω series resistance and 1 nF local filter. Confirm the actual fan output topology and voltage first; never pull a tach GPIO up to 5 V or 12 V.
+
+## 4. Per-fan state machine and speed PI
+
+Each port has its own `fan_controller_t` and can have its own target RPM and spin-up delay. The current tuning profile (minimum/maximum RPM, PPR, startup/minimum/fallback duty, feed-forward duty and speed gains) is shared across the four ports; the V1 configuration is therefore intended for four identical fan models. Mixed models require per-channel characterization and profile support.
+
+State transitions include:
+- **OFF:** target RPM is zero or the fan's stagger slot has not started; LEDC duty is zero.
+- **STARTING:** apply the characterized startup duty, wait for valid tach RPM at/above minimum stable RPM and a startup qualification hold.
+- **RUNNING:** fixed-point PI speed regulation with conditional integral anti-windup and duty slew limiting.
+- **RECOVERING:** after tach feedback returns, apply startup duty and require a stable qualification hold before returning to PI.
+- **TACH_TIMEOUT:** apply the configured local fallback duty request.
+- **WATCHDOG:** latch the configured fallback request if the control task misses its update deadline by more than the configured watchdog interval.
+
+A new explicit setpoint operation resets the startup sequence and watchdog latch. The fallback duty is only a software output request. An independent hardware fault/power cutoff and thermal overrides remain unimplemented.
+
+## 5. Mechanical phase controller
+
+The optional phase term is separate from the speed PI. For a configured blade count, target phase and non-zero phase gain, each tach timestamp is evaluated modulo the tach half-revolution period. The error is wrapped around the half-period boundary; positive error is treated as leading and reduces the speed request, while negative error is treated as lagging and increases it.
+
+Because a two-pulse/revolution tach signal has a 180-degree mechanical ambiguity, the configured phase target is restricted to:
+[
+0 le phi le rac{180^circ}{N_{blades}}
+]
+for the current implementation. For seven blades this is approximately 25.7 degrees. This preserves the handoff's odd-blade half-pitch constraint; it does not prove acoustic cancellation.
+
+Phase control defaults off: blade count and phase gain default to zero. The gain must be measured and tuned on the actual fan. The current phase timestamps use the hub's local `esp_timer_get_time()`; cross-hub phase alignment requires the planned Core 0 synchronized-time mapping from the Master Router. The local phase term alone does not synchronize two hubs.
+
+## 6. Configuration is fail-closed
+
+PWM output, tach capture and closed-loop control are disabled by default. The target board pin map and fan profile must be explicitly reviewed. Required controller tuning values default to zero; enabling control without a valid profile causes controller initialization to reject the configuration rather than selecting made-up duty or gain values.
+
+The initial profile still needs:
+- exact SuperMini revision and continuity-verified GPIO map;
+- fan model and tach PPR;
+- fan PWM carrier and electrical/polarity requirements;
+- startup duty and minimum stable RPM/duty;
+- feed-forward duty and PI speed gains;
+- phase gain and speed gate, if phase mode is desired; and
+- tach fallback duty and its electrical/thermal rationale.
+
+## 7. Not yet implemented
+
+The current firmware increment does not yet implement the following items from the full handoff:
+- Core 0 ESP-NOW radio configuration, sync/command packet handlers or software clock PLL;
+- master S3 coordinator and ESP32-C5 5 GHz network/UI co-processor;
+- authenticated pairing, array IDs, LMK/HMAC, sequence/replay checks or RF channel coordination;
+- USB-C CDC/WebHID command protocol;
+- NVS curve storage, TMP102/NTC acquisition or standalone temperature-curve failover;
+- acoustic dithering, MIDI voice allocation, motor-coil PWM and audio/cooling arbitration;
+- eight-port V2 hardware, 64-fan operation or PoE/I2SPI inter-hub communication; and
+- physical fan, phase-lock, current, EMC, thermal or acoustic validation.
+
+## 8. Verification boundary
+
+Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
+
+The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on GPIO. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, the fan buffer, tach edges, phase convergence, fan response or acoustic results. Those require scope/logic-analyzer and physical fan measurements.

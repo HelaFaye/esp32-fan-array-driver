@@ -1,38 +1,32 @@
 # ESP32 Fan Array Driver
 
-Firmware and timing software for a distributed fan array intended for active cooling of AMD Instinct MI50 hardware, with experimental synchronized acoustic/MIDI operation.
+Firmware and timing software for the modular fan-array controller described in the MI50 cooling digital-twin handoff.
 
-## System topology
+## Current hardware milestone: four-port V1
 
-Each local group of **three or four fans** is managed by one **ESP32-S3 control hub**. The hub owns the group timebase, phase schedule, tachometer/health aggregation, and local safety policy. The first hub implementation is sized for four fan channels.
+The first hub is a **four-fan ESP32-S3 SuperMini-based controller**. It is the reduced-size V1 milestone from the original plan: validate independent RPM control, rotor-phase correction, 25 kHz fan PWM, tach acquisition and then multi-hub synchronization using two four-port hubs before committing to the eight-port/64-fan hardware.
 
-Multiple hubs scale the system beyond one group. I2SPI is the planned scale-out interface for fan-control endpoints; it is not itself a PWM waveform or a fan-control command set.
+The SuperMini is the MCU development board, not a fan-power board. A carrier PCB is still required for the 12 V fan rail, per-port current protection, 5 V-compatible open-drain PWM buffers, 3.3 V tach pull-ups/conditioning, USB-C power negotiation and appropriate grounding.
 
-## Project status
+## Firmware architecture
 
-This branch contains a portable timing/event core, a host-tested fixed-point RPM controller, ESP32-S3 MCPWM PWM and tach-capture backends, architecture specifications, and a QEMU boot smoke-test target. Hardware pin assignments and live PWM outputs remain disabled by default until the exact hub board and fan electrical interfaces are verified.
+- **Core 0:** reserved for the future 2.4 GHz Wi-Fi/ESP-NOW stack, master-clock PLL, USB-C host protocol, local flash curves and sensor/housekeeping work.
+- **Core 1:** pinned real-time fan task; LEDC PWM writes, tach-event processing and per-fan speed/phase control. The intended update rate is 1 kHz.
+- **LEDC:** one independent low-speed timer and channel per fan; 25 kHz carrier, 10-bit duty resolution.
+- **PCNT:** one hardware pulse counter per tach input, counting falling edges with a configurable glitch filter (V1 default 1,000 ns).
+- **GPIO ISR:** falling-edge timestamps from `esp_timer_get_time()`; a bounded queue passes edge index and timestamp to Core 1. The edge index advances even if the queue drops an entry.
+- **Controller:** portable fixed-point RPM PI, startup delay/boost/qualification, duty slew, anti-windup, tach timeout/recovery and control-task watchdog. Optional mechanical phase correction is separately gated by blade count, target phase, RPM tolerance and a non-zero calibrated phase gain.
 
-The qemu_esp32 backend is pinned as a submodule. The current QEMU S3 model can boot firmware and emulate the existing I2SPI selection path, but it does not yet model MCPWM output waveforms. QEMU boot success is not a PWM timing validation.
+The four LEDC timers, eight LEDC channels and four PCNT units available on ESP32-S3 are sufficient for the four-port V1 allocation. The implementation uses four timers/channels and four PCNT units. The target-specific resources and behavior must still be checked on the actual board. <Cite refs={["turn392984search0","turn327420search2"]} />
 
-## Key requirements
+## Current status
 
-1. The local hub controls three or four fans as one synchronized timing group.
-2. PWM phase offset is explicit per fan and updates are scheduled for a common epoch.
-3. MIDI note events are timestamped; note-to-RPM/duty mapping comes from measured, per-fan acoustic calibration rather than an assumed universal fan response.
-4. Cooling safety has priority over all audio/performance requests.
-5. Tachometer measurements, commanded duty, applied duty, and simulated values are separate data fields.
-6. I2SPI is a selection/control-plane foundation; the fan-specific SPI data protocol and timing synchronization extension are separate specifications.
-7. No physical safety, acoustic quality, EMC, or thermal claim is made from simulation.
+The portable controller and the LEDC/PCNT/GPIO ISR integration are committed on `wip/fan-rpm-controller`. Strict native timing/controller CI has passed on the current integration commit. ESP-IDF build and QEMU boot verification are tracked separately in [Progress](docs/PROGRESS.md).
 
-## Layout
+Live controller output remains opt-in and defaults off. The fan characterization values, board GPIO assignment, PWM buffer polarity, tach electrical interface and phase-loop gains have no guessed runtime defaults. No physical fan or SuperMini validation is claimed.
 
-- components/fan_timing: portable C phase, event-queue, and MIDI pitch primitives.
-- components/fan_controller: fixed-point PI, startup sequencing, tach timeout/recovery and update-gap watchdog.
-- components/fan_tach: MCPWM capture ISR and bounded task queue; queries actual capture clock resolution.
-- main: ESP-IDF hub boot target and Kconfig hardware profile; fan outputs remain disabled by default.
-- components/fan_mcpwm: optional four-channel MCPWM backend with common GPIO sync and duty-only period-boundary updates.
-- tests: native C tests for deterministic timing behavior.
-- docs: architecture, I2SPI adaptation, phase/MIDI, and verification boundaries.
-- qemu_esp32: pinned emulator test backend.
+## Multi-hub direction
 
-See the Architecture, SuperMini board profile, multi-hub transports, I2SPI integration, Phase and MIDI, Development plan, Progress and Validation documents in docs/.
+The full target remains one ESP32-C5 + ESP32-S3 Master Router and up to eight fan hubs. The first test is two four-port hubs and one S3 clock/ESP-NOW coordinator. The C5 handles 5 GHz Wi-Fi 6 UI/network traffic; the S3 handles the 2.4 GHz real-time coordination plane. I2SPI remains an alternate wired expansion/control path. Ethernet/PoE is an optional later carrier-board direction, not a current SuperMini feature.
+
+See [Development plan](docs/DEVELOPMENT_PLAN.md), [Progress](docs/PROGRESS.md), [Firmware controller](docs/FAN_CONTROLLER_FIRMWARE.md), [SuperMini board profile](docs/BOARD_PROFILE_ESP32_S3_SUPERMINI.md), [Architecture](docs/ARCHITECTURE.md), [Multi-hub transports](docs/MULTI_HUB_TRANSPORTS.md), and [Validation](docs/VALIDATION.md).

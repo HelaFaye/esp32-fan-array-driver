@@ -1,53 +1,88 @@
-# Reference board profile: ESP32-S3 SuperMini
+# Reference board profile: ESP32-S3 SuperMini (four-port V1)
 
-**Status:** reference target selected; exact physical board revision and GPIO wiring are not yet verified.
+**Status:** selected as the current controller/dev-board target. The exact SuperMini manufacturer, board revision and pin continuity are not yet confirmed. The GPIO map below is the proposed V1 map from the handoff, not a universal SuperMini pinout.
 
-## Reference target
+## 1. Target and firmware baseline
 
-The first local hub is an ESP32-S3 SuperMini built with ESP-IDF 5.5.6 and the esp32s3 target. SuperMini is a third-party board format rather than one fixed Espressif reference design. The commonly documented ESP32-S3FH4R2 variant integrates 4 MB flash and 2 MB quad-SPI PSRAM, but visually similar boards can differ in memory, LED routing, charger circuitry and exposed pads.
+- MCU: ESP32-S3, two Xtensa LX7 cores.
+- Development/control board: ESP32-S3 SuperMini.
+- SDK: ESP-IDF 5.5.6.
+- Build target: `esp32s3`.
+- Initial V1: four fan ports.
+- Core 0 reserved for future ESP-NOW, clock PLL, USB host protocol and sensor/curve housekeeping.
+- Core 1 owns LEDC/Pcnt/tach timestamp and the 1 kHz local control task.
 
-Do not enable PWM or tach outputs merely because a pin appears in a generic pinout. Record the board vendor/batch, chip marking, flash/PSRAM package, front/back photographs and continuity-check results before freezing carrier wiring.
+SuperMini is a third-party board format, not one fixed Espressif reference design. Confirm the chip/package marking, flash/PSRAM type, LED routing, regulator/USB wiring and exposed pads from the exact board batch before assigning the carrier PCB.
 
-## GPIO constraints
+## 2. Proposed four-port V1 signal map
 
-- GPIO19/20 are used by the native USB interface; reserve them for USB.
-- GPIO0 is associated with BOOT/strapping circuitry; do not use it for a signal that can alter boot mode.
-- GPIO3, GPIO45 and GPIO46 are strapping-sensitive; avoid external pull states that can change reset-time sampling.
-- GPIO48 is commonly routed to the onboard WS2812 RGB LED; reserve it unless that LED is explicitly removed or disabled.
-- GPIO33–37 availability depends on the exact flash/PSRAM package. Octal memory configurations can consume these pins.
-- GPIO39–42 may be needed for external JTAG; leave them available unless JTAG is intentionally traded away.
-- GPIO43/44 are conventional UART0 pins on many variants; preserve them during initial bring-up if UART recovery/debug is needed.
+| Function | Fan 0 | Fan 1 | Fan 2 | Fan 3 |
+|---|---:|---:|---:|---:|
+| LEDC PWM output | GPIO4 | GPIO5 | GPIO6 | GPIO7 |
+| PCNT / GPIO tach input | GPIO8 | GPIO9 | GPIO10 | GPIO11 |
+| LEDC resource | Timer 0 / channel 0 | Timer 1 / channel 1 | Timer 2 / channel 2 | Timer 3 / channel 3 |
+| PCNT resource | Unit 0 | Unit 1 | Unit 2 | Unit 3 |
 
-A common FH4R2-style board guide lists GPIO1, GPIO2, GPIO4–8, GPIO15–18 and GPIO21 as general-purpose candidates. This is a candidate pool only, not a verified assignment for every SuperMini clone.
+Other handoff-proposed resources:
+- GPIO19/20: native USB D-/D+; reserve for USB-C data.
+- GPIO0: BOOT button / strapping pin; may be considered for a runtime pairing button only after the boot circuit and input behavior are reviewed.
+- GPIO1/2: proposed TMP102 SDA/SCL with appropriate I2C pull-ups.
+- GPIO12: proposed external NTC ADC input.
+- GPIO13: proposed USB-C PD voltage sense through a suitably sized divider.
+- GPIO48 (or a verified alternative): addressable status LED; many boards route GPIO48 to an onboard RGB LED.
 
-## Four-fan signal count
+The firmware Kconfig defaults use PWM GPIO4–7 and tach GPIO8–11. Runtime checks reject duplicate assignments and several known reserved GPIOs, but software cannot identify every clone-specific routing conflict.
 
-A four-fan hub needs at least nine independent low-voltage signals in this architecture:
+## 3. GPIO exclusions and board-dependent pins
 
-| Signal | Count | Purpose |
-|---|---:|---|
-| PWM output | 4 | MCPWM generator output to an approved external fan-interface stage |
-| Tach input | 4 | Rising-edge MCPWM capture from a conditioned tach signal |
-| Shared PWM sync | 1 | GPIO-matrix sync source for MCPWM groups 0 and 1 |
+- GPIO0, GPIO3, GPIO45 and GPIO46 are strapping-sensitive; do not attach an external circuit that changes reset-time sampling.
+- GPIO19/20 are native USB and are reserved.
+- GPIO48 is often routed to the onboard RGB LED.
+- GPIO33–37 may be consumed by flash/PSRAM, depending on the exact module/package.
+- GPIO39–42 are left free for possible external JTAG.
+- GPIO43/44 are left free for UART0 recovery/debug during initial bring-up.
+- Confirm any SuperMini onboard LED, charging/USB circuitry and regulator connections before making the carrier.
 
-The firmware requires four distinct PWM GPIOs, four distinct tach GPIOs and one distinct sync GPIO. It validates duplicates and collisions within this set. It cannot identify every board-specific conflict (USB, strapping, LED, memory, charger or JTAG), which remains a board-review responsibility.
+GPIO4–11 are proposed by the original V1 plan as candidate fan signals; that mapping still requires continuity and board-revision verification.
 
-## Electrical interface boundary
+## 4. Four-pin fan connector electrical interface
 
-Do not connect a fan tach output directly to a SuperMini GPIO until its output topology and pull-up voltage are known. Some fan tach outputs are open-collector/open-drain and may be pulled up to a voltage unsuitable for the ESP32-S3. Use a reviewed 3.3 V-compatible conditioning/level-shifting circuit and an external pull-up where required.
+The V1 carrier connects standard four-pin fan headers:
+1. Ground.
+2. +12 V fan rail.
+3. Tach open-collector output.
+4. PWM control input.
 
-The MCPWM pin is a logic output, not a fan power driver. The PWM electrical interface (open collector/open drain, inversion, pull-up voltage, frequency and safe idle state) must follow the exact fan specification and external transistor/buffer schematic. Fan motor current must never flow through the SuperMini.
+Proposed signal conditioning from the handoff:
+- Tach: 10 kΩ pull-up to 3.3 V, 100 Ω series resistor and 1 nF capacitor to ground near the MCU input.
+- PWM: non-inverting open-drain buffer (for example SN74LVC07A) between the LEDC signal and fan Pin 4. Verify exact buffer supply, output topology and polarity.
+- The MCU GPIO must never be exposed to a fan tach pull-up at 5 V or 12 V.
+- Fan motor current must never flow through the SuperMini GPIO, regulator or USB data ground trace.
 
-The current backend rejects exact 0% and 100% duty. During configured activation delays it holds the characterized minimum-running duty; it does not electrically stop a fan. True electrical OFF and physical start staggering require a reviewed output-idle/polarity contract.
+PCNT counts tach falling edges with a 1,000 ns default glitch filter. The GPIO negative-edge ISR timestamps each event using the ESP-IDF microsecond timer. Two tach pulses per mechanical revolution is the V1 default profile assumption; verify the selected fan's pulses/revolution.
 
-## Required board record before hardware enable
+## 5. Fan power and USB-C PD
 
-- Manufacturer, board revision/batch and exact ESP32-S3 package marking.
-- Flash/PSRAM configuration and whether GPIO33–37 are reserved.
-- Confirmed PWM/tach/sync GPIO table with continuity-tested header/pad identities.
-- USB/JTAG/boot/LED/charger conflicts checked.
-- PWM output-buffer schematic, tach level-shifter schematic and common-ground design.
-- Fan part numbers, tach pulses/revolution, PWM electrical specification, startup duty and safe fallback duty.
-- Scope/logic-analyzer measurements for reset, boot, controller enable, tach capture and power-loss behavior.
+The original four-port V1 proposal uses a USB-C PD sink requesting a 12 V rail (CH224K or STUSB4500 class), a power-good-controlled fan-rail switch, per-port PTC protection, bulk/local decoupling and a separate 3.3 V buck regulator for the S3 logic.
 
-External references: [Espressif ESP32-S3 hardware design checklist](https://documentation.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html), [common SuperMini pinout notes](https://qualityrcparts.com/esp32-s3-supermini-pinout/), and [Generic ESP32-S3 SuperMini board notes](https://circuitpython.org/board/generic_esp32s3_supermini/).
+The handoff lists 12 V at up to 3 A (36 W) as the V1 USB-C PD target. That is not automatically sufficient for every fan set: compute continuous and startup current from the actual four fan datasheets and measure inrush. Use an external 12 V source or a higher-capacity power design if the aggregate load exceeds the negotiated contract, connector, copper, PTC or thermal limits.
+
+USB-C VBUS fallback at 5 V may support MCU programming/configuration, but do not connect the 5 V fallback rail directly to a 12 V fan input. The power-good and fan-rail gating must ensure no incorrect-voltage fan operation during PD negotiation or detach.
+
+## 6. Required board record before hardware enable
+
+- Manufacturer, board revision/batch and ESP32-S3 package marking.
+- Flash/PSRAM configuration and GPIO33–37 availability.
+- Continuity-checked PWM4–7 and tach8–11 pad/header mapping.
+- Confirmed native USB19/20, button/strap0, I2C1/2, LED48 and UART/JTAG conflicts.
+- Complete fan PWM open-drain buffer schematic and verified polarity.
+- Tach pull-up/RC schematic and confirmation that input levels remain 0–3.3 V.
+- 12 V power tree, PD contract, power-good gating, port protection, ground return, connector/current and startup margin.
+- Actual fan part numbers, tach PPR, startup/minimum RPM, PWM frequency, pull-up/electrical spec and safe fallback.
+- Oscilloscope/logic-analyzer proof of 25 kHz PWM, duty, tach edge timing, power sequencing, and behavior during reset/detach.
+
+## References
+
+- [Espressif ESP32-S3 hardware design checklist](https://documentation.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html)
+- [Common ESP32-S3 SuperMini pinout notes](https://qualityrcparts.com/esp32-s3-supermini-pinout/)
+- [Generic ESP32-S3 SuperMini board notes](https://circuitpython.org/board/generic_esp32s3_supermini/)

@@ -1,37 +1,84 @@
 # Multi-hub communication and power options
 
-**Status:** architecture options; no inter-hub transport or PoE hardware is implemented.
+**Status:** architecture recorded; no inter-hub transport, router firmware or PoE hardware is implemented in the current V1 hub firmware.
 
-## Invariant
+## 1. Governing topology
 
-Each ESP32-S3 SuperMini hub is an autonomous local cooling/control domain for its four fans. It owns PWM generation, tach capture, RPM control, tach timeout handling and the configured local fallback. An external host, another hub, Wi-Fi, I2SPI or Ethernet is never required for a hub to maintain local fan control.
+The original full-size target is:
+- one Master Router containing an ESP32-C5 (5 GHz Wi-Fi 6/UI/network processor) and ESP32-S3 (2.4 GHz ESP-NOW coordinator/master clock); and
+- up to eight fan hubs, each ultimately managing eight fans (64 fans total).
 
-Inter-hub messages carry supervisory intent and telemetry: target RPM, permitted operating envelope, health, fault summary, configuration revision, sequence number, expiry/lease and (for synchronized playback) clock/timeline information. They do not stream raw PWM edges or substitute remote tach data for local feedback.
+The first milestone deliberately uses two four-port V1 hubs plus one S3 coordinator. This validates the difficult cross-hub clock/rotor-phase problem on eight fans before scaling to eight-port boards and a 64-fan array.
 
-## Transport options
+Each hub remains locally autonomous: Core 1 controls its own fan PWM, PCNT and tach timestamp feedback. No remote packet, router, USB host or I2SPI transaction is part of the local RPM/phase feedback loop.
 
-| Option | Role | Advantages | Constraints / status |
-|---|---|---|---|
-| Wi-Fi / ESP-NOW | Initial wireless hub-to-hub control and telemetry candidate | Radio is built into ESP32-S3; no add-on radio is needed | Packet loss, latency, channel congestion, authentication, replay protection and clock offset must be modelled. Candidate only. |
-| Wi-Fi LAN (UDP/TCP) | Managed multi-hub network | Standard IP routing and straightforward desktop integration | AP/router dependency; not a deterministic real-time bus. Candidate only. |
-| I2SPI-based wired link | Wired selector/data path between hubs or fan endpoints | Existing SlimeVR I2SPI v3 work and qemu_esp32 model provide a reference selection plane | I2SPI v3 does not itself define fan-hub commands, timestamping, watchdog leases or synchronized commit semantics. A project-specific protocol extension and electrical review are required. |
-| Ethernet over SPI + PoE | Larger installations and fixed infrastructure | Wired network and hub power can share one cable | External SPI Ethernet, RJ45 magnetics and an IEEE 802.3 Powered Device/power-conversion front end are required. Not native SuperMini capability; not implemented. |
+## 2. Planned Master Router partition
 
-## PoE feasibility on ESP32-S3 SuperMini
+| MCU | Planned role |
+|---|---|
+| ESP32-C5 | 5 GHz Wi-Fi 6 LAN, web UI, REST/WebSocket, MQTT telemetry, OTA/orchestration |
+| ESP32-S3 | Master 64-bit microsecond timebase, 2.4 GHz ESP-NOW sync, hub commands and phase offsets, optional direct USB-C host |
 
-ESP32-S3 has no integrated Ethernet MAC. ESP-IDF supports external SPI Ethernet devices, including W5500, DM9051 and KSZ8851SNL configurations. Ethernet is therefore feasible with a carrier-board/module, but it is not a direct pin-only feature of the SuperMini.
+The handoff specifies an S3↔C5 20 MHz SPI link (C5 master, S3 slave) with SCLK/MOSI/MISO/CS plus request and data-ready GPIOs. C5-to-S3 reset/boot straps are proposed for headless recovery/OTA. This dual-MCU router is future work; it is not part of the current SuperMini hub image.
 
-A PoE hub would need a compatible SPI Ethernet controller/module, network magnetics/RJ45, a standards-compliant PoE Powered Device interface and suitable isolated power conversion. PoE should power the hub electronics and low-power accessories; fan motor power should use a separately engineered power distribution path with its own current, wiring, protection and thermal budget. An ordinary W5500 SPI module is not automatically a PoE module.
+## 3. Wireless: ESP-NOW is the primary planned real-time hub link
 
-The SPI Ethernet interface also consumes SPI signals and chip-select/interrupt resources. If I2SPI is used on the same hub, pin and bus sharing must be designed explicitly; a separate SPI host or carefully arbitrated bus may be preferable. No bus assignment is frozen in this revision.
+ESP-NOW on the ESP32-S3 2.4 GHz radio is the original plan's timing and command plane. Planned rules:
+- keep radio and packet processing on Core 0;
+- disable Wi-Fi power-save for this use case;
+- use a controlled 2.4 GHz channel/bandwidth and a measured PHY configuration;
+- receive and timestamp sync messages on Core 0, never inside the Core 1 PID/tach loop;
+- schedule telemetry in per-hub time slots after a clock model is established.
 
-## Timing and failure semantics
+The clock-distribution proposal is PTP-like and two-step: the master sends a follow-up timestamp derived from the previous TX completion callback; each hub timestamps reception; periodic round-robin delay request/response exchanges estimate path delay and offset. A low-bandwidth PI software PLL slews a local synchronized-time mapping rather than stepping the local clock. The handoff proposes 500 ms sync cadence and sub-50 µs inter-hub error as design targets, not measured results.
 
-1. Local fan controllers use the hub's monotonic timebase and tach capture; inter-hub latency is outside that loop.
-2. A hub accepts only validated, versioned messages with a sequence number and finite lease/expiry.
-3. Duplicate, stale, malformed or unauthenticated commands must not mutate control state.
-4. Loss of a peer or supervisory host expires remote targets and falls back to a locally configured policy; it must not stop local cooling.
-5. Cross-hub phase/audio synchronization requires an explicit clock-sync protocol with measured offset, drift, jitter and packet-loss bounds. Matching RPM does not synchronize rotor phase.
-6. Safety limits and local thermal/fault overrides always outrank remote commands and acoustic playback.
+The handoff packet family is:
+- `PKT_SYNC_FOLLOWUP` — sequence, master TX time, active profile;
+- `PKT_DELAY_REQ` / `PKT_DELAY_RESP` — hub identity, sequence, send/receive time;
+- `PKT_ARRAY_CMD` — mode, up to 64 target RPMs and phase offsets; and
+- `PKT_HUB_TELEM` — per-port RPM, phase error, PWM, temperatures and lock state.
 
-The current firmware increment does not implement Wi-Fi, ESP-NOW, I2SPI inter-hub messages, Ethernet, PoE, clock synchronization or an authenticated command layer. Those remain separate milestones.
+These packet types and the clock algorithm still need implementation, versioning, bounds checks, interoperability tests and radio measurement. The original proposal's broadcast path must not be treated as secure merely because a 32-bit array ID is present.
+
+## 4. Pairing, isolation and security requirements
+
+The original handoff explicitly calls out cross-talk between nearby arrays as a safety risk. The implementation plan therefore requires:
+- a unique provisioned array ID, not a fixed public constant;
+- authenticated pairing and per-hub credentials;
+- ESP-NOW LMK encryption for unicast where supported;
+- authenticated broadcast sync/command frames (for example a truncated HMAC-SHA256 tag derived from provisioned key material);
+- monotonic sequence/replay protection, exact payload-length/version checks and CRC/error detection;
+- a pairing window and safe unpaired state; and
+- channel selection/coordination with measured RF conditions.
+
+Unauthenticated packets must never update the clock PLL, target RPM, phase or operating mode. The simple broadcast prototype in the source handoff is not a deployable security design.
+
+## 5. Wired option: I2SPI
+
+I2SPI remains an alternate wired path for inter-hub or remote fan endpoint selection/control. The existing SlimeVR I2SPI v3 work and qemu_esp32 selection model are useful foundations, but I2SPI v3 does not define this project's fan command frames, timestamp semantics, target lease, timed commit or common clock.
+
+A fan-hub I2SPI extension still needs:
+- an explicit hub/node/channel address model;
+- versioned command and telemetry frames;
+- sequence, timeout/lease and stale-command behavior;
+- an electrical bus design that accounts for fan power, motor switching noise, cable length and return current; and
+- a way to align clocks (dedicated sync wire or measured network timing).
+
+I2SPI must not be placed inside the fan's local real-time control loop.
+
+## 6. PoE / Ethernet for larger fixed installations
+
+PoE is an optional later infrastructure direction, not a built-in SuperMini feature. It would require an external Ethernet interface (for example SPI Ethernet), RJ45 magnetics, a compliant IEEE 802.3 Powered Device front end and suitable isolated power conversion.
+
+Treat Ethernet/PoE as a transport and hub-electronics power option only. Fan motor power still needs its own engineered distribution path, connector, copper, overcurrent protection, ground return and thermal budget. A generic SPI Ethernet module is not automatically PoE-capable. The board pin/bus budget must also account for LEDC, PCNT, I2SPI, SPI Ethernet, USB, sensors and debug.
+
+## 7. Failure semantics
+
+1. Local fan control continues if the Master Router, host, Wi-Fi or I2SPI link disappears.
+2. Remote commands are validated and applied only as bounded setpoint/profile changes.
+3. Stale or expired commands cannot persist indefinitely; each hub returns to its local standalone policy.
+4. Local thermal/fault limits override all remote speed, phase and acoustic requests.
+5. A hub cannot use a remote tach measurement as a substitute for its own tach feedback.
+6. Matching RPM targets does not establish rotor phase lock. A synchronized timebase and per-fan phase loop are both required.
+
+The current firmware implements none of the ESP-NOW, PLL, C5↔S3 SPI, pairing/HMAC, I2SPI, Ethernet or PoE paths. Those remain explicit future milestones.
