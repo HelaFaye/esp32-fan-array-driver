@@ -20,6 +20,9 @@ def main() -> int:
         log=node.log()
         phases=re.findall(r"FAN_PHASE_PLAN channel=(\d+) phase_q16=0x([0-9a-fA-F]{4})",log)
         expected=[(str(i),f"{(i*65536//4):04x}") for i in range(4)]
+        # UART0 and USB serial may mirror the same ESP-IDF console output.
+        # Collapse exact duplicate records before checking the four-channel plan.
+        phases=list(dict.fromkeys(phases))
         if phases!=expected: raise AssertionError(f"phase plan mismatch: {phases!r} != {expected!r}")
         if "outputs=disabled reason=hardware-profile-pending" not in log:
             raise AssertionError("firmware did not report output hardware gate")
