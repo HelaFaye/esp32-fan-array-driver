@@ -5,10 +5,12 @@
 | Test layer | Verification | Claim allowed |
 |---|---|---|
 | Native C timing tests | Phase fractions, 3/4-channel staggering, PWM tick conversion, event ordering/capacity, MIDI frequency and blade-pass estimate | Deterministic portable timing math for tested inputs |
+| Native C controller tests | RPM from edge-index/timestamp deltas, startup timing, fixed-point PI, anti-windup, duty slew, tach timeout/recovery and update-gap watchdog | Host-tested controller state machine; not fan tuning or physical safety validation |
 | MCPWM backend build | ESP-IDF build compiles the optional MCPWM timer/operator/comparator/generator and shared-sync path; disabled by default | Driver API and firmware integration compile; not waveform verification |
-| MCPWM profile validation | A full channel set is validated before any shadow register is changed; this backend currently rejects exact 0% and 100% duty | Invalid profile sets cannot partially stage a multi-channel update; endpoint duty modes remain unimplemented |
+| MCPWM profile validation | Full startup profile and each duty-only vector are range-checked before comparator updates; exact 0% and 100% remain rejected | Input range validation; per-channel timer-zero commits are not a cross-channel atomic latch |
 | ESP-IDF build | ESP32-S3 firmware against ESP-IDF 5.5.6 | Firmware build compatibility |
 | qemu_esp32 boot smoke test | Real ESP32-S3 image boots and logs hub readiness | CPU/boot/log path works in the pinned emulator |
+| MCPWM capture build | Four tach capture inputs are allocated as 3+1 across the two ESP32-S3 MCPWM groups, using the queried APB capture resolution | ESP-IDF driver integration only; no physical tach signal validation |
 | qemu_esp32 I2SPI qtests | Existing I2SPI selection model tests | The emulator's selection-plane model behaves as those qtests specify |
 | MCPWM QEMU work (planned) | PWM edges and phase measured in VCD | Only after MCPWM model and its qtests exist |
 | Hardware tests | Logic analyzer, tachometer, oscilloscope, current/power analyzer, microphone/spectrum analysis | Physical PWM phase, fan response, acoustic playback, safety behavior |
@@ -31,4 +33,4 @@ The next emulator work item is an ESP32-S3 MCPWM model that exposes timer, opera
 8. Prove fan-local response to hub reset, host loss, tach loss, and over-temperature with fan power/current limited during bring-up.
 9. Run simultaneous audio/cooling tests and prove thermal override always wins.
 
-No fan hardware should be connected based solely on the software scaffold or QEMU results.
+The current reference platform is the ESP32-S3 SuperMini. Board clones vary; verify the exact board revision and GPIO map using BOARD_PROFILE_ESP32_S3_SUPERMINI.md. Tach signals require conditioning/level shifting appropriate to the fan. The configured fallback duty is a software command, not an independent hardware safety mechanism. No fan hardware should be connected based solely on the software scaffold or QEMU results.
