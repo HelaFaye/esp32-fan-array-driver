@@ -33,7 +33,7 @@ The reference protocol's 240-target-per-chain and 1,680-target-per-shared-I2C-bu
 
 ## Current status
 
-The portable controller and the LEDC/PCNT/GPIO ISR integration are committed on `wip/fan-rpm-controller`. Strict native timing/controller CI has passed on the current controller test revision. ESP-IDF build and QEMU boot verification are tracked separately in [Progress](docs/PROGRESS.md).
+The portable controller and the LEDC/PCNT/GPIO ISR integration are committed on `wip/fan-rpm-controller`. CI run [46538920761](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46538920761) passed strict native timing/controller tests, the ESP-IDF 5.5.6 ESP32-S3 build and qemu_esp32 boot smoke with outputs disabled. See [Progress](docs/PROGRESS.md) for the exact verification boundary.
 
 Live controller output remains opt-in and defaults off. The fan characterization values, board GPIO assignment, PWM buffer polarity, tach electrical interface and phase-loop gains have no guessed runtime defaults. No physical fan, SuperMini, I2SPI or fan-hub SPI validation is claimed.
 

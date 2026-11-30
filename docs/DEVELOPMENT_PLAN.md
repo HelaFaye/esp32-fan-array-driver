@@ -16,7 +16,7 @@ The full MI50 cooling project remains simulator-first. Firmware is downstream M6
 |---|---|---|---|
 | M6.0 | Baseline, ESP-IDF 5.5.6, qemu_esp32 boot path | Baseline passed | Reproducible CI and pinned emulator |
 | M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed on integrated commit | Tests for RPM, repeated stable-RPM startup/recovery qualification, stagger/off, PI, anti-windup, phase wrap and correction direction, timeout/recovery and watchdog |
-| M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Implemented in source; ESP-IDF/QEMU CI pending | Build, outputs-disabled QEMU boot and hardware waveform/tach test |
+| M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Source, ESP-IDF build and outputs-disabled QEMU boot passed | Physical waveform/tach validation and measured controller tuning |
 | M6.3 | SuperMini + four-port carrier electrical profile | Proposed pin map documented; exact board/carrier pending | Confirm GPIO4–7/8–11 on exact board; 25 kHz buffer; 3.3 V tach conditioning; PD and fan power validation |
 | M6.4 | Fan-hub SPI target protocol and Core 0 SPI-slave endpoint | Draft v0.1 documented; not implemented | Versioned frames, CRC, sequence, bounded commands, telemetry, leases and timestamp exchange |
 | M6.5 | I2SPI host, selector nodes and Master Router S3 transport | Architecture adopted; not implemented | v3 I2C selection, SPI target selection, node identity, one-hot MISO and multi-chain tests |
