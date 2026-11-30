@@ -59,6 +59,10 @@ static esp_err_t validate_hardware_profile(void)
     if (period < 2u || period > 65535u) {
         return ESP_ERR_INVALID_ARG;
     }
+    const uint32_t minimum_duty_bp = (FAN_PWM_MAX_DUTY_BP + period - 1u) / period;
+    if ((uint32_t)CONFIG_FAN_PWM_BOOT_DUTY_BP < minimum_duty_bp) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (CONFIG_FAN_PWM_SYNC_GPIO < 0 || CONFIG_FAN_PWM_SYNC_GPIO > 48) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -164,7 +168,7 @@ static esp_err_t create_channel(uint8_t channel)
     const mcpwm_comparator_config_t comparator_config = {
         .intr_priority = 0,
         .flags = {
-            .update_cmp_on_tez = 0,
+            .update_cmp_on_tez = 1,
             .update_cmp_on_tep = 0,
             .update_cmp_on_sync = 1
         }
@@ -367,5 +371,38 @@ esp_err_t fan_mcpwm_apply(const fan_pwm_profile_t *profiles, uint8_t channel_cou
         return ESP_ERR_INVALID_STATE;
     }
     return apply_profiles_internal(profiles, channel_count);
+#endif
+}
+
+esp_err_t fan_mcpwm_apply_duties(const uint16_t *duty_bp, uint8_t channel_count)
+{
+#if !CONFIG_FAN_PWM_OUTPUT_ENABLE
+    (void)duty_bp;
+    (void)channel_count;
+    return ESP_ERR_INVALID_STATE;
+#else
+    if (!s_initialized) return ESP_ERR_INVALID_STATE;
+    if (duty_bp == NULL || channel_count != s_channel_count) return ESP_ERR_INVALID_ARG;
+
+    uint32_t compare_values[FAN_HUB_MAX_CHANNELS] = {0};
+    for (uint8_t channel = 0; channel < channel_count; ++channel) {
+        if (duty_bp[channel] == 0u || duty_bp[channel] >= FAN_PWM_MAX_DUTY_BP) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        compare_values[channel] =
+            (uint32_t)(((uint64_t)s_period_ticks * duty_bp[channel]) / FAN_PWM_MAX_DUTY_BP);
+        if (compare_values[channel] == 0u || compare_values[channel] >= s_period_ticks) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
+    /* Validate the complete set before writing any comparator. Unlike a phase
+       update, this path does not re-sync timers; each shadow commits at TEZ. */
+    for (uint8_t channel = 0; channel < channel_count; ++channel) {
+        esp_err_t error = mcpwm_comparator_set_compare_value(
+            s_channels[channel].comparator, compare_values[channel]);
+        if (error != ESP_OK) return error;
+    }
+    return ESP_OK;
 #endif
 }
