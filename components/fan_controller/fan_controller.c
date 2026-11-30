@@ -156,6 +156,7 @@ int fan_controller_observe_tach_edge(
         controller->phase_error_valid = false;
         controller->have_spinup_detection = false;
         controller->spinup_detected_time_us = 0u;
+        controller->stable_tach_intervals = 0u;
         controller->recovery_started_time_us = observed_time_us;
         controller->status = FAN_CONTROLLER_RECOVERING;
         return 1;
@@ -210,11 +211,15 @@ int fan_controller_observe_tach_edge(
             if (!controller->have_spinup_detection) {
                 controller->spinup_detected_time_us = observed_time_us;
                 controller->have_spinup_detection = true;
+                controller->stable_tach_intervals = 1u;
+            } else if (controller->stable_tach_intervals < UINT32_MAX) {
+                ++controller->stable_tach_intervals;
             }
         } else {
             /* Restart qualification if measured speed drops below the floor. */
             controller->have_spinup_detection = false;
             controller->spinup_detected_time_us = 0u;
+            controller->stable_tach_intervals = 0u;
         }
     }
 
@@ -423,6 +428,7 @@ int fan_controller_step(
             controller->measured_rpm >=
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
+            controller->stable_tach_intervals >= 2u &&
             now_us - controller->spinup_detected_time_us >=
                 controller->config.recovery_hold_us;
 
@@ -449,6 +455,7 @@ int fan_controller_step(
             controller->measured_rpm >=
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
+            controller->stable_tach_intervals >= 2u &&
             now_us - controller->spinup_detected_time_us >=
                 controller->config.startup_hold_us;
 
@@ -509,6 +516,7 @@ int fan_controller_set_target(
     controller->phase_error_valid = false;
     controller->have_tach_baseline = false;
     controller->have_spinup_detection = false;
+    controller->stable_tach_intervals = 0u;
     controller->watchdog_latched = false;
     controller->output_saturated = false;
     controller->slew_remainder = 0u;

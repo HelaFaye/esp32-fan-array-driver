@@ -73,6 +73,7 @@ typedef struct {
     uint32_t last_edge_index;
     bool have_tach_baseline;
     bool have_spinup_detection;
+    uint32_t stable_tach_intervals;
     bool watchdog_latched;
     uint64_t slew_remainder;
     uint32_t accepted_tach_intervals;
