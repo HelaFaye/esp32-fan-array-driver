@@ -16,6 +16,13 @@ jobs:
             components/fan_timing/fan_timing.c tests/test_fan_timing.c \
             -o "$RUNNER_TEMP/fan-timing-test"
           "$RUNNER_TEMP/fan-timing-test"
+      - name: Compile strict native RPM-controller tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -Icomponents/fan_controller/include \
+            components/fan_controller/fan_controller.c tests/test_fan_controller.c \
+            -o "$RUNNER_TEMP/fan-controller-test"
+          "$RUNNER_TEMP/fan-controller-test"
   firmware-qemu:
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.6
