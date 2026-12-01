@@ -73,16 +73,29 @@ See [I2SPI integration](I2SPI_INTEGRATION.md) and the [fan-hub SPI protocol draf
 
 ## 6. PWM and acoustic modes
 
-The 25 kHz LEDC carrier is the first 4-pin fan-control mode. The carrier remains above the nominal human-audible band; actual fan compliance and acoustic behavior must be checked against the selected fan's datasheet and measured on the bench.
+The V1 four-wire fan control signal uses a 25 kHz PWM carrier. Its duty command controls fan speed; it is not a sample-rate audio output. Keep the carrier in the validated fan specification range. Do not modulate the carrier to attempt WAV playback.
 
-The original design has three separate noise-mitigation goals:
+The intended acoustic audio mode uses the fans as the sound sources. Its first pitch mechanism is the blade-pass tone:
+\[
+f_{BPF}=\frac{B\times RPM}{60},\qquad RPM_{target}=\frac{60f_{note}}{B}
+\]
+where (B) is the measured blade count. This is a candidate mapping, not proof that the BPF tone is prominent or that the required RPM is safe. Per-fan acoustic spectra, minimum/maximum RPM, pitch accuracy, attack/release and shroud effects must be characterized.
+
+MIDI note-on/note-off events can be scheduled as fan pitch requests; one independently controlled fan provides one fundamental voice, so the direct-wired four-port V1 has at most four concurrent fundamentals. A fan's natural harmonics are part of its timbre, not additional independently controlled voices. Pitch range may require octave folding or transposition.
+
+Basic WAV support means decoding supported PCM WAV input into a reduced pitch/rhythm/envelope representation and rendering that representation as fan-score events. It does **not** mean reproducing the WAV samples or the original voice timbre. Fan inertia limits rapid transients and vibrato; sound level is coupled to operating point; a spinning cooling fan cannot provide true silence.
+
+The audio scheduler must publish bounded target snapshots to an explicit safety arbiter. Core 1 remains the sole owner of LEDC and RPM controller state. Thermal/cooling demand, validated RPM limits, tach/stall handling, watchdogs and hardware faults always take priority. Note-off returns to the safe cooling target, never automatically to zero RPM. If the cooling target conflicts with the note's calibrated range, the voice is remapped or suspended. Audio must not fight the local RPM controller, phase correction or RPM-dither profile.
+
+The requested first reference recording and its approximate dominant pitch contour are documented in [the fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md). No acoustic playback has yet been physically demonstrated.
+
+The original design's other acoustic objectives remain separate:
 1. PWM switching carrier above the audible band.
 2. Beat-frequency reduction by locking fan RPM targets.
 3. Blade-pass tonal reduction through mechanical rotor-phase offsets.
+4. Deliberate fan-acoustic note synthesis.
 
-These are not the same control variable. The 25 kHz PWM waveform is an electrical command; rotor phase is inferred from tach timestamps. A software phase schedule log is not proof that the rotor has reached its target phase, and equal RPM is not phase lock.
-
-RPM dithering, aerodynamic MIDI, and motor-coil PWM audio are future profiles. The independent LEDC timer allocation preserves the possibility of per-fan carrier changes, but the audio features and their thermal/current safety interlocks are not implemented.
+RPM dithering, aerodynamic MIDI and motor-coil PWM audio are distinct profiles. Motor-coil audio is not a conventional four-wire fan capability; it would require separate motor-drive hardware and safety review.
 
 ## 7. Four-port carrier electrical boundary
 
@@ -105,7 +118,7 @@ Safety priority remains:
 2. local temperature policy and validated RPM/duty envelope;
 3. tach/stall detection and communications-loss behavior;
 4. bounded remote RPM and phase requests (I2SPI only if that optional transport is enabled); then
-5. MIDI/acoustic requests.
+5. bounded fan-acoustic/MIDI requests.
 
 A software fallback duty is not an independent hardware safety cutoff. Audio requests may not force a fan below a validated cooling minimum or outside its electrical/thermal limits.
 
