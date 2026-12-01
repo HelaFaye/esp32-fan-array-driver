@@ -15,8 +15,9 @@ _Last updated: 2026-11-30_
 - Latest fully green baseline before protocol implementation: `7894496ffe22f908d1f3870d6e664a3743266e6c`.
 - Baseline CI [46540801591](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46540801591) — **success**. Both native timing/controller tests and ESP-IDF 5.5.6 ESP32-S3 build plus qemu_esp32 boot smoke passed.
 - Fan-hub SPI V1 frame/codec implementation: `75e7cebdbb0e7b7ecda2c3753b5ca4b3ae8f7cf1`; full codec/native + ESP-IDF/QEMU CI passed in run [#54](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46551273021).
-- Latest endpoint-dispatch work: `12892afb6389c5c38b5d40cc1a86d1592c9f12c2`; strict unused-helper correction `973b0d07a8c9b7dcb26e5ea546816c3f01ba7544`; CI job separation `d49019c429d66adb84770c505f7ce36e0194647b`.
-- CI run [#57](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46552746101): native timing, RPM-controller, codec and portable endpoint suites passed. ESP-IDF/QEMU job was still running at the time of this update.
+- Latest endpoint-dispatch work: `12892afb6389c5c38b5d40cc1a86d1592c9f12c2`; strict unused-helper correction `973b0d07a8c9b7dcb26e5ea546816c3f01ba7544`; CI job separation `d49019c429d66adb84770c505f7ce36e0194647b`; capability-advertisement hardening and payload/readiness documentation `a5061814dee504121fdfdf2ae0b3f17116cea691`.
+- CI run [#57](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46552746101): native timing, RPM-controller, codec and portable endpoint suites passed; its ESP-IDF/QEMU job had built qemu_esp32 and was proceeding to the firmware build.
+- CI run [#58](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46553086779) on `a5061814`: the same four native suites passed, including new tests that reject unimplemented advertised capabilities and uncharacterized target ranges. Its ESP-IDF/QEMU job remained in progress.
 - Simulator reference: [MI50 fan-array digital twin](https://github.com/HelaFaye/mi50-duct_shroud-sim-/tree/wip/fan-array-digital-twin-architecture).
 
 The supplied system handoff remains the governing architecture. The overall project is simulator-first; this firmware branch is an explicitly requested downstream M6 hardware-integration substage. It does not supersede simulator airflow, frequency-domain acoustics, thermal modeling or browser work.
