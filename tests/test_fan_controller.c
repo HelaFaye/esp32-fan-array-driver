@@ -215,6 +215,35 @@ static void test_tach_timeout_recovery_and_watchdog(void)
           "controller restarts");
 }
 
+
+static void test_edge_newer_than_step_time_is_not_a_timeout(void)
+{
+    /* The firmware loop samples now_us before draining tach edges that an ISR
+       timestamps later; an edge newer than now_us must not wrap the unsigned
+       tach age into a spurious timeout. */
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.startup_hold_us = 20000u;
+    CHECK(fan_controller_init(&f, &c, 1000u) == 0, "controller initializes");
+    CHECK(fan_controller_step(&f, 201000u, &o) == 0, "activation step");
+    CHECK(fan_controller_observe_tach_edge(&f, 100u, 210000u) == 1, "baseline edge");
+    CHECK(fan_controller_observe_tach_edge(&f, 102u, 235000u) == 1, "first interval");
+    CHECK(fan_controller_observe_tach_edge(&f, 104u, 260000u) == 1, "second interval");
+    CHECK(fan_controller_step(&f, 261000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING, "running");
+    CHECK(fan_controller_observe_tach_edge(&f, 106u, 285005u) == 1, "edge timestamped after the next step time");
+    CHECK(fan_controller_step(&f, 285000u, &o) == 0, "step with older now_us succeeds");
+    CHECK(o.status == FAN_CONTROLLER_RUNNING, "running fan is not declared tach-timed-out");
+
+    fan_controller_t s;
+    CHECK(fan_controller_init(&s, &c, 1000u) == 0, "second controller initializes");
+    CHECK(fan_controller_step(&s, 201000u, &o) == 0, "second activation step");
+    CHECK(fan_controller_observe_tach_edge(&s, 100u, 210000u) == 1, "starting baseline edge");
+    CHECK(fan_controller_observe_tach_edge(&s, 102u, 235010u) == 1, "starting interval newer than step");
+    CHECK(fan_controller_step(&s, 235000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "starting fan is not declared tach-timed-out");
+}
+
 int main(void)
 {
     test_startup_stagger_and_rpm();
@@ -224,6 +253,7 @@ int main(void)
     test_phase_modulo_and_blade_pitch_guard();
     test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
+    test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {
         fprintf(stderr, "%u controller tests failed\n", failures);
         return 1;

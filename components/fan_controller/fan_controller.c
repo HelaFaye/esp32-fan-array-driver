@@ -7,6 +7,14 @@
 #define US_PER_SECOND UINT64_C(1000000)
 #define US_PER_MINUTE UINT64_C(60000000)
 
+/* Elapsed time that saturates at zero. Tach timestamps come from an ISR and
+   can be newer than the now_us a caller samples before draining its queue;
+   plain unsigned subtraction would wrap and fake an enormous age. */
+static uint64_t elapsed_since(uint64_t now_us, uint64_t then_us)
+{
+    return now_us > then_us ? now_us - then_us : 0u;
+}
+
 static bool duty_ok(uint16_t duty)
 {
     return duty > 0u && duty <= FAN_CONTROLLER_HW_DUTY_MAX_BP;
@@ -429,11 +437,11 @@ int fan_controller_step(
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
             controller->stable_tach_intervals >= 2u &&
-            now_us - controller->spinup_detected_time_us >=
+            elapsed_since(now_us, controller->spinup_detected_time_us) >=
                 controller->config.recovery_hold_us;
 
         if (controller->have_tach_baseline &&
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -442,7 +450,7 @@ int fan_controller_step(
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
             controller->slew_remainder = 0u;
-        } else if (now_us - controller->recovery_started_time_us >
+        } else if (elapsed_since(now_us, controller->recovery_started_time_us) >
                    controller->config.startup_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -462,11 +470,11 @@ int fan_controller_step(
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
             controller->stable_tach_intervals >= 2u &&
-            now_us - controller->spinup_detected_time_us >=
+            elapsed_since(now_us, controller->spinup_detected_time_us) >=
                 controller->config.startup_hold_us;
 
         if (controller->have_spinup_detection &&
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -490,7 +498,7 @@ int fan_controller_step(
 
     if (controller->status == FAN_CONTROLLER_RUNNING) {
         if (!controller->measured_rpm_valid ||
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
