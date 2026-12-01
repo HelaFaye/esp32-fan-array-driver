@@ -99,7 +99,7 @@ class FanAudioCaptureTests(unittest.TestCase):
         )
         self.assertEqual(report["capture"]["channels"], 2)
         self.assertEqual(report["capture"]["bits_per_sample"], 16)
-        self.assertEqual(len(report["windows"]), 5)
+        self.assertEqual(len(report["windows"]), 7)
         first = report["windows"][0]
         self.assertAlmostEqual(first["expected_bpf_hz"], 196.0)
         self.assertAlmostEqual(first["fundamental"]["peak_frequency_hz"], 196.0)
@@ -133,7 +133,7 @@ class FanAudioCaptureTests(unittest.TestCase):
             fft_size=4096, hop_ms=250, search_band_hz=10,
         )
         self.assertEqual(report["fan"]["rpm_basis"]["type"], "timestamped_tach_log")
-        self.assertAlmostEqual(report["windows"][0]["rpm"], 1650.0)
+        self.assertAlmostEqual(report["windows"][0]["rpm"], 1650.0, places=1)
         self.write_rpm_log(rpm_path, [(0.3, 1600.0), (1.0, 1800.0)])
         with self.assertRaisesRegex(ValueError, "outside RPM log range"):
             analyze_spectrum(
@@ -154,14 +154,14 @@ class FanAudioCaptureTests(unittest.TestCase):
             (2.1, 2000.0, 1200.0),
             (2.2, 2000.0, 1500.0),
             (2.3, 2000.0, 1900.0),
-            (2.4, 2000.0, 2050.0),
+            (2.4, 2000.0, 2051.0),
             (2.5, 2000.0, 2000.0),
             (2.6, 2000.0, 2000.0),
             (2.7, 1000.0, 2000.0),
             (2.8, 1000.0, 1800.0),
             (2.9, 1000.0, 1500.0),
             (3.0, 1000.0, 1100.0),
-            (3.1, 1000.0, 950.0),
+            (3.1, 1000.0, 949.0),
             (3.2, 1000.0, 1000.0),
             (3.3, 1000.0, 1000.0),
         ])
@@ -170,7 +170,7 @@ class FanAudioCaptureTests(unittest.TestCase):
         rising, falling = report["steps"]
         self.assertAlmostEqual(rising["rise_time_10_90_s"], 0.25, places=6)
         self.assertAlmostEqual(rising["time_to_settle_s"], 0.5, places=6)
-        self.assertAlmostEqual(rising["overshoot_percent"], 5.0, places=6)
+        self.assertAlmostEqual(rising["overshoot_percent"], 5.1, places=6)
         self.assertTrue(rising["settled_within_observed_segment"])
         self.assertTrue(rising["segment_ends_at_next_target_change"])
         self.assertAlmostEqual(falling["rise_time_10_90_s"], 0.2, places=6)

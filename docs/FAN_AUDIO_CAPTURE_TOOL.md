@@ -4,7 +4,7 @@ _Status: host-side analysis utility implemented; no physical fan capture has bee
 
 ## Purpose
 
-\`tools/fan_audio_capture.py\` analyzes two kinds of evidence needed by the fan-audio work:
+`tools/fan_audio_capture.py` analyzes two kinds of evidence needed by the fan-audio work:
 
 1. A microphone WAV plus a synchronized RPM log, to measure blade-pass-frequency (BPF) peak location and local spectral prominence.
 2. A target/measured-RPM CSV, to estimate rise time, settling time, final error and overshoot after RPM setpoint changes.
@@ -13,11 +13,11 @@ The tool is read-only with respect to source captures. It writes optional JSON r
 
 ## A. Microphone spectrum
 
-The \`spectrum\` subcommand accepts uncompressed integer PCM WAV (mono or stereo; 8/16/24/32-bit). Stereo is downmixed by channel average. Each Hann-windowed FFT frame reports the strongest spectral bin near the expected BPF and up to seven harmonics.
+The `spectrum` subcommand accepts uncompressed integer PCM WAV (mono or stereo; 8/16/24/32-bit). Stereo is downmixed by channel average. Each Hann-windowed FFT frame reports the strongest spectral bin near the expected BPF and up to seven harmonics.
 
 BPF is calculated from actual RPM when an RPM log is supplied:
 
-\`f_BPF = blade_count × RPM / 60\`
+`f_BPF = blade_count × RPM / 60`
 
 The RPM log format is:
 
@@ -44,21 +44,21 @@ python3 tools/fan_audio_capture.py spectrum \
   --output results/fan-spectrum.json
 ~~~
 
-For a fixed-speed check without a tach log, \`--rpm 1680\` may be supplied. The report labels that value as caller-supplied, not tach-measured.
+For a fixed-speed check without a tach log, `--rpm 1680` may be supplied. The report labels that value as caller-supplied, not tach-measured.
 
 ### Interpretation
 
-- \`peak_frequency_hz\` is the strongest FFT bin inside the configured search band around the expected fundamental or harmonic.
-- \`frequency_error_hz\` is peak-bin frequency minus expected frequency.
-- \`prominence_db\` is peak level minus the median nearby FFT-bin level. It is a local diagnostic, not a standardized tonality metric.
-- \`peak_level_dbfs\` and \`local_floor_dbfs\` are normalized PCM levels. They are **not dB SPL**; microphone calibration, sensitivity, preamp gain and acoustic geometry are not inferred.
+- `peak_frequency_hz` is the strongest FFT bin inside the configured search band around the expected fundamental or harmonic.
+- `frequency_error_hz` is peak-bin frequency minus expected frequency.
+- `prominence_db` is peak level minus the median nearby FFT-bin level. It is a local diagnostic, not a standardized tonality metric.
+- `peak_level_dbfs` and `local_floor_dbfs` are normalized PCM levels. They are **not dB SPL**; microphone calibration, sensitivity, preamp gain and acoustic geometry are not inferred.
 - A strong BPF bin does not establish safe RPM, stable operation, musical quality or adequate separation from motor/commutation noise.
 
 Choose FFT size to balance frequency resolution against time resolution. The default 16,384-sample frame is about 372 ms at 44.1 kHz. A smaller frame tracks faster RPM changes but gives coarser frequency bins. The JSON report records the exact configuration.
 
 ## B. Tachometer step response
 
-The \`steps\` subcommand expects:
+The `steps` subcommand expects:
 
 ~~~csv
 timestamp_s,target_rpm,measured_rpm
@@ -109,6 +109,6 @@ The utility provides signal-analysis and response summaries, not a fan plant mod
 
 ## Implementation and tests
 
-- Analyzer: \`tools/fan_audio_capture.py\` (Python standard library only).
-- Tests: \`tests/test_fan_audio_capture.py\`.
-- CI: \`host-audio-analysis\` runs the tests on Python 3.10, 3.12 and 3.14.
+- Analyzer: `tools/fan_audio_capture.py` (Python standard library only).
+- Tests: `tests/test_fan_audio_capture.py`.
+- CI: `host-audio-analysis` runs the tests on Python 3.10, 3.12 and 3.14.
