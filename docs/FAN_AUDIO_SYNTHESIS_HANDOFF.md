@@ -1,16 +1,16 @@
 # Fan-acoustic audio synthesis handoff
 
-_Last updated: 2026-11-30 (America/Los_Angeles)_
+_Last updated: 2026-12-01 (America/Los_Angeles)_
 
 ## Goal and scope
 
-The requested audio output is produced **by the cooling fans themselves**. Do not add a speaker, audio DAC, I2S codec or amplifier as the primary playback path. The first implementation target is a four-voice aerodynamic synthesizer using the four independent fan channels on the ESP32-S3 SuperMini V1 hub.
+The requested audio output is produced **by the cooling fans themselves**. Do not add a speaker, audio DAC, I2S codec or amplifier as the primary playback path. The first implementation target is a four-voice fan-acoustic synthesizer using the four independent fan channels on the ESP32-S3 SuperMini V1 hub.
 
 This is a new acoustic operating mode layered over the existing local RPM controller. It is not a replacement for the fan controller and must never outrank cooling, tach/stall detection, temperature limits, electrical limits or hardware fault handling.
 
 Two file types are in scope:
 
-- **MIDI:** parse note-on/note-off and timing events, allocate concurrent notes to fan voices, and convert each note to a target blade-pass frequency/RPM.
+- **MIDI:** parse note-on/note-off and timing events, allocate concurrent notes to fan voices and map each note through a per-fan characterized acoustic profile (currently the BPF/RPM path; any electrical modulation path requires separate validation).
 - **Basic WAV:** analyze or transform PCM WAV audio into a reduced pitch/rhythm/envelope event sequence (a fan score). WAV samples cannot be reproduced faithfully through ordinary four-wire fan inputs. This mode is acoustic sonification, not sample-accurate audio playback.
 
 ## Reference recording analyzed
@@ -58,7 +58,7 @@ This is sufficient to create a first pitch-contour demonstration, but not enough
 
 ## Acoustic mechanism and mapping
 
-Use the fan blade-pass tone as the first pitch source:
+Keep blade-pass frequency (BPF) as the currently modeled fan-native pitch path. Also distinguish it from electrical-drive acoustics; see [the PWM/audio interface review](FAN_PWM_AUDIO_RESEARCH.md). The four-wire PWM carrier is a speed-command interface, not a documented audio waveform input. For BPF:
 
 \[
 f_{BPF}=\frac{B\times RPM}{60}
@@ -66,7 +66,7 @@ f_{BPF}=\frac{B\times RPM}{60}
 RPM_{target}=\frac{60\times f_{note}}{B}
 \]
 
-where (B) is the measured blade count for that specific fan. Actual acoustic spectra may have stronger motor/commutation tones or BPF harmonics, and BPF prominence varies with fan, shroud, grille and operating point. The formula is a starting model, not proof that the calculated pitch will be audible or musically dominant.
+where (B) is the measured blade count for that specific fan. Actual acoustic spectra may have stronger motor/commutation tones or BPF harmonics, and BPF prominence varies with fan, shroud, grille and operating point. The formula is a starting model, not proof that the calculated pitch will be audible or musically dominant. Electrical PWM-related tones are a separate hypothesis and must not be inferred from the BPF equation.
 
 The analyzed melody spans approximately G4 (392 Hz), G♯4 (415 Hz), E5 (659 Hz), F5 (698 Hz) and G5 (784 Hz). An initial one-octave-down mapping is worth testing:
 
@@ -102,7 +102,7 @@ Firmware A1/A2 still require actual fan characterization and a physical note pro
 2. **No audio note may stop a fan.** MIDI note-off or WAV silence returns that fan to its safe local cooling setpoint, never to zero duty/RPM unless an independently validated cooling policy explicitly allows it.
 3. If required cooling RPM is outside the note's calibrated pitch range, the voice is unavailable or the note is remapped. Never violate the cooling target to preserve a melody.
 4. Preserve tach-loss, stall recovery, watchdog, power and temperature fault paths. Audio is a low-priority request source.
-5. Do not modulate the standard four-wire fan PWM carrier to encode audio. Keep the V1 25 kHz control carrier; the duty command controls motor speed. The carrier is not a sample-rate audio output.
+5. Keep the standard four-wire PWM carrier at the documented value (V1: 25 kHz). Do not lower Pin 4 carrier frequency into the audible range or PWM the 12 V supply unless the exact fan manufacturer explicitly documents that method. A fixed-carrier, audio-rate duty-modulation experiment is a separate unvalidated hypothesis; it is not implemented and must not bypass the RPM/safety controller. See [FAN_PWM_AUDIO_RESEARCH.md](FAN_PWM_AUDIO_RESEARCH.md).
 6. Disable or explicitly arbitrate competing RPM-dither and rotor-phase acoustic modes while audio owns a voice. Do not let two controllers fight over one fan's RPM target.
 7. Fan inertia imposes attack/release and pitch-slew limits. Measure them. Do not assume arbitrary MIDI note rates or fast vibrato are achievable.
 8. Loudness/velocity is not independently controllable from pitch on a conventional four-wire fan. Any amplitude envelope is only an approximate, calibrated speed/timbre adjustment and must remain inside the cooling envelope.
@@ -126,15 +126,28 @@ Firmware A1/A2 still require actual fan characterization and a physical note pro
 - First-pass dominant pitch contour extracted.
 - Remaining: human/spectrogram review of note boundaries, identify any simultaneous components, and preserve a reproducible host-side analysis script plus machine-readable score. No fan has yet reproduced a note.
 
+### Host-side capture analysis available
+
+The host-side measurement utility is `tools/fan_audio_capture.py`; its usage and CSV schemas are documented in [FAN_AUDIO_CAPTURE_TOOL.md](FAN_AUDIO_CAPTURE_TOOL.md).
+
+- Use `spectrum` with the microphone WAV, the exact fan blade count and a synchronized `timestamp_s,rpm` tach log. It reports BPF/harmonic peak bins, frequency error and local prominence in dBFS.
+- Use `steps` with `timestamp_s,target_rpm,measured_rpm` to estimate 10–90% rise time, settling time and overshoot.
+- Use `modulation` with a synchronized piecewise-constant stimulus log to measure microphone peaks near the duty-modulation frequency; the tool checks the logged PWM carrier against the configured range (21–28 kHz by default) and excludes FFT windows crossing a setting change. It does not generate PWM or control a fan.
+- The WAV and logs are inputs only; the utility never controls a fan or modifies the captures.
+- dBFS/local FFT prominence is not calibrated SPL. Record microphone calibration and geometry separately.
+- Synthetic tests validate software behavior only. No actual fan data has been generated and no safe RPM envelope is inferred.
+
 ### A1 — Characterize one real fan
 
-For every candidate fan model, record exact part number, blade count, tach PPR, PWM electrical requirements and validated RPM range. Sweep RPM only inside the safe range and capture:
+For every candidate fan model, record exact part number, blade count, tach PPR, PWM electrical requirements and validated RPM range. Keep the PWM carrier within the exact fan's documented range. Sweep RPM only inside the safe range and capture:
 - tach-derived actual RPM and settling time for up/down setpoint steps;
 - acoustic spectrum with microphone position and calibration recorded;
 - BPF peak and harmonics versus RPM;
 - dominant motor/commutation tones and competing peaks;
 - loudness/tonal variation, resonance and usable note range;
 - behavior with the intended shroud/grille and with neighboring fans running.
+
+If the fixed-carrier duty-modulation hypothesis is later tested, use a non-critical bench fan, retain the 25 kHz carrier, and log measured carrier, duty baseline/depth, modulation frequency, RPM, supply current and synchronized microphone audio. Do not use this experiment to establish a safe operating limit.
 
 Exit only when a measured mapping from requested note to safe RPM and observed acoustic peak exists for that fan.
 
@@ -179,7 +192,7 @@ Physical tests: oscilloscope/logic analyzer for 25 kHz fan PWM and tach electric
 
 **Status:** requirements and one reference clip analyzed; no firmware, audio parser, score format, acoustic model or physical playback implementation exists yet. The existing RPM controller is reusable, but audio requests must go through a new arbiter and may not write hardware directly.
 
-Next engineer should begin at A1, not start by writing a WAV player. First identify the actual fan model(s) and measure blade-pass prominence, safe RPM range and RPM step response. Use the supplied pitch contour as a test vector, verify the fan can produce even one stable note, then add the MIDI scheduler. Keep the original WAV outside the repository; use its SHA-256 above to identify the reference during local testing.
+Next engineer should begin at A1, not start by writing a WAV player or changing the PWM carrier. The PWM interface review establishes that standard four-wire fans require their documented carrier range; no current candidate is approved for audio-frequency carrier input. First identify the exact fan model(s), confirm the interface, blade count, tach PPR and independently validated RPM range; then collect a 25 kHz baseline capture and use the host utility to measure BPF prominence and RPM step response. Only after baseline characterization should a fixed-carrier duty-modulation experiment be considered. Use the supplied pitch contour as a test vector, verify the fan can produce even one stable note, then add the MIDI scheduler. Keep the original WAV outside the repository; use its SHA-256 above to identify the reference during local testing.
 
 Relevant existing design:
 - `docs/ARCHITECTURE.md` — real-time control partition, PWM/acoustic modes and safety priority.

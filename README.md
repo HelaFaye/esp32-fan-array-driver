@@ -40,4 +40,6 @@ The portable controller and the LEDC/PCNT/GPIO ISR integration are committed on 
 
 Live controller output remains opt-in and defaults off. The fan characterization values, board GPIO assignment, PWM buffer polarity, tach electrical interface and phase-loop gains have no guessed runtime defaults. No physical fan, SuperMini, I2SPI or fan-hub SPI validation is claimed.
 
+Host-side fan acoustic capture analysis (BPF spectrum, tachometer step response and fixed-carrier duty-modulation tone analysis) is provided by [tools/fan_audio_capture.py](tools/fan_audio_capture.py); see [the capture guide](docs/FAN_AUDIO_CAPTURE_TOOL.md). PWM carrier restrictions and the separate fixed-carrier duty-modulation hypothesis are documented in [FAN_PWM_AUDIO_RESEARCH.md](docs/FAN_PWM_AUDIO_RESEARCH.md). The tool does not control fans or infer safe operating limits.
+
 See [Development plan](docs/DEVELOPMENT_PLAN.md), [Progress](docs/PROGRESS.md), [Firmware controller](docs/FAN_CONTROLLER_FIRMWARE.md), [SuperMini board profile](docs/BOARD_PROFILE_ESP32_S3_SUPERMINI.md), [Architecture](docs/ARCHITECTURE.md), [Multi-hub transports](docs/MULTI_HUB_TRANSPORTS.md), [I2SPI integration](docs/I2SPI_INTEGRATION.md), and [Validation](docs/VALIDATION.md).
