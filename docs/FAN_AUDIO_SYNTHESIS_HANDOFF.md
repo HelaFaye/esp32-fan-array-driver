@@ -4,13 +4,13 @@ _Last updated: 2026-12-01 (America/Los_Angeles)_
 
 ## Goal and scope
 
-The requested audio output is produced **by the cooling fans themselves**. Do not add a speaker, audio DAC, I2S codec or amplifier as the primary playback path. The first implementation target is a four-voice aerodynamic synthesizer using the four independent fan channels on the ESP32-S3 SuperMini V1 hub.
+The requested audio output is produced **by the cooling fans themselves**. Do not add a speaker, audio DAC, I2S codec or amplifier as the primary playback path. The first implementation target is a four-voice fan-acoustic synthesizer using the four independent fan channels on the ESP32-S3 SuperMini V1 hub.
 
 This is a new acoustic operating mode layered over the existing local RPM controller. It is not a replacement for the fan controller and must never outrank cooling, tach/stall detection, temperature limits, electrical limits or hardware fault handling.
 
 Two file types are in scope:
 
-- **MIDI:** parse note-on/note-off and timing events, allocate concurrent notes to fan voices, and convert each note to a target blade-pass frequency/RPM.
+- **MIDI:** parse note-on/note-off and timing events, allocate concurrent notes to fan voices and map each note through a per-fan characterized acoustic profile (currently the BPF/RPM path; any electrical modulation path requires separate validation).
 - **Basic WAV:** analyze or transform PCM WAV audio into a reduced pitch/rhythm/envelope event sequence (a fan score). WAV samples cannot be reproduced faithfully through ordinary four-wire fan inputs. This mode is acoustic sonification, not sample-accurate audio playback.
 
 ## Reference recording analyzed
