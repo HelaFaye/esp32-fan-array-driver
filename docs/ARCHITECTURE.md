@@ -79,7 +79,7 @@ The intended acoustic audio mode uses the fans as the sound sources. Its first p
 \[
 f_{BPF}=\frac{B\times RPM}{60},\qquad RPM_{target}=\frac{60f_{note}}{B}
 \]
-where (B) is the measured blade count. This is a candidate mapping, not proof that the BPF tone is prominent or that the required RPM is safe. Per-fan acoustic spectra, minimum/maximum RPM, pitch accuracy, attack/release and shroud effects must be characterized.
+where B is the measured blade count. This is a candidate mapping, not proof that the BPF tone is prominent or that the required RPM is safe. Per-fan acoustic spectra, minimum/maximum RPM, pitch accuracy, attack/release and shroud effects must be characterized.
 
 MIDI note-on/note-off events can be scheduled as fan pitch requests; one independently controlled fan provides one fundamental voice, so the direct-wired four-port V1 has at most four concurrent fundamentals. A fan's natural harmonics are part of its timbre, not additional independently controlled voices. Pitch range may require octave folding or transposition.
 
