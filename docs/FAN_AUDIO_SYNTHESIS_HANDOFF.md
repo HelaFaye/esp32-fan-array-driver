@@ -86,15 +86,13 @@ A companion steady-state BPF/pitch feasibility screen now exists in the MI50 coo
 
 The simulator already solves measured fan/system operating points and interpolates the source report's point-level RPM at each mathematical intersection. The new browser screen takes that RPM plus an explicitly user-entered blade count and calculates:
 
-[
-f_{BPF}=\frac{B\times RPM}{60}
-]
+`f_BPF = B × RPM / 60`
 
 It also reports the nearest equal-tempered note and cents deviation. The screen keeps BPF separate from the existing broadband SPL budget and does not infer tone amplitude, spectrum, motor/commutation masking, shroud transfer function, resonance, timbre, or transient response.
 
 Use this as the **steady-state kinematic feasibility layer**, not as an acoustic plant model or a firmware control oracle. The measured Noctua Cybenetics datasets are laboratory fan data; the system resistance may still be a hypothetical screening input unless a compatible measured system curve is supplied. The current simulator applies one shared PWM setting to identical parallel fans, so it does not represent four separately scheduled musical voices.
 
-The blade-count field is intentionally blank by default. It must be populated from the exact candidate fan. The simulator branch's pull-request CI passed on commit `7a2b85293204ccc3d725d6f16e226e76bf263d56`, runs [46600537133](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600537133) and [46600529527](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600529527). The PR remains draft and unmerged.
+The blade-count field is intentionally blank by default. It must be populated from the exact candidate fan. The browser-code commit `b20efcf41e2f7c485cf33e61818b75c2ba14e70d` passed the three-version/browser CI matrix. The latest simulator progress head `433fdad74dbcaf7576a32fa8fa1231903c194a0b` also passed CI runs [46600710473](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600710473) and [46600703790](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600703790). The PR remains draft and unmerged.
 
 Firmware A1/A2 still require actual fan characterization and a physical note proof. In particular, this simulator screen does not replace measuring BPF prominence or RPM attack/release on the physical fan.
 
