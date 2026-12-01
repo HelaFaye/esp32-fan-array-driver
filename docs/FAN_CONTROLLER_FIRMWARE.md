@@ -24,7 +24,7 @@ The V1 maps GPIO4–7 to four fan PWM signals. Each fan uses its own LEDC low-sp
 - initial duty: zero; and
 - runtime duty: one independent 10-bit request per fan.
 
-This allocation fits the ESP32-S3's four LEDC timers and eight channels. The timers are independent so the later motor-coil acoustic profile can vary a fan's carrier without retuning every other port. The V1 cooling mode is 25 kHz; audible-carrier modes are not implemented. <Cite refs={["turn392984search0"]} />
+This allocation fits the ESP32-S3's four LEDC timers and eight channels. The timers are independent so the later motor-coil acoustic profile can vary a fan's carrier without retuning every other port. The V1 cooling mode is 25 kHz; audible-carrier modes are not implemented. See Espressif's [ESP-IDF v5.5 LEDC documentation](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-reference/peripherals/ledc.html).
 
 The controller represents duty in basis points (0–10000); the hardware adapter converts the request to 10-bit counts. LEDC channel updates take effect on the next PWM cycle. The four writes are sequential software API calls, not a proven simultaneous four-channel latch. A synchronized multi-channel PWM commit is not currently claimed.
 
@@ -48,7 +48,7 @@ The controller derives RPM from:
 
 `RPM = (60,000,000 × Δedge_count) / (PPR × Δt_us)`
 
-where PPR is the characterized tach pulses per revolution. The V1 handoff assumes two pulses/revolution; confirm this from each exact fan datasheet and bench capture. <Cite refs={["turn327420search2","turn327420search3"]} />
+where PPR is the characterized tach pulses per revolution. The V1 handoff uses two pulses/revolution as a provisional assumption only; confirm the actual value from each exact fan datasheet and bench capture before enabling RPM or phase control.
 
 The planned tach interface is open-collector with a 10 kΩ pull-up to 3.3 V, 100 Ω series resistance and 1 nF local filter. Confirm the actual fan output topology and voltage first; never pull a tach GPIO up to 5 V or 12 V.
 
