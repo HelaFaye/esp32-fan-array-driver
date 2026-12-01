@@ -8,8 +8,9 @@ _Status: host-side analysis utility implemented; no physical fan capture has bee
 
 1. A microphone WAV plus a synchronized RPM log, to measure blade-pass-frequency (BPF) peak location and local spectral prominence.
 2. A target/measured-RPM CSV, to estimate rise time, settling time, final error and overshoot after RPM setpoint changes.
+3. A microphone WAV plus a synchronized, piecewise-constant PWM-duty-modulation log, to check for a spectral peak near the commanded modulation frequency while enforcing a declared carrier-frequency range.
 
-The tool is read-only with respect to source captures. It writes optional JSON reports, never sends commands to a fan, and has no ESP-IDF dependency. It currently analyzes BPF/harmonics and RPM step response; it does not analyze an electrical PWM-duty modulation sweep or validate an audio-frequency PWM input.
+The tool is read-only with respect to source captures. It writes optional JSON reports, never sends commands to a fan, and has no ESP-IDF dependency. It analyzes BPF/harmonics, RPM step response, and microphone peaks at logged duty-modulation frequencies while checking a configured in-range carrier. It does not control hardware or validate a fan.
 
 ## A. Microphone spectrum
 
@@ -56,6 +57,42 @@ For a fixed-speed check without a tach log, `--rpm 1680` may be supplied. The re
 
 Choose FFT size to balance frequency resolution against time resolution. The default 16,384-sample frame is about 372 ms at 44.1 kHz. A smaller frame tracks faster RPM changes but gives coarser frequency bins. The JSON report records the exact configuration.
 
+## B. Fixed-carrier duty-modulation spectrum
+
+The `modulation` subcommand analyzes a microphone recording against a synchronized log of the **duty-modulation frequency**. It does not vary the 4-wire PWM carrier and does not drive hardware.
+
+The default carrier acceptance interval is 21–28 kHz, matching the standard four-wire fan interface. Narrow it to the exact fan manufacturer's documented range using `--carrier-min-hz` and `--carrier-max-hz`. Logs outside the configured range are rejected; the tool is not intended to analyze out-of-spec carrier experiments.
+
+The CSV is a piecewise-constant step log: each row's values take effect at `timestamp_s` and remain active until the next row.
+
+~~~csv
+timestamp_s,stimulus_hz,carrier_hz,duty_percent,duty_depth_percent,waveform
+0.000,440,25000,50,1,sine
+2.000,440,25000,50,1,sine
+4.000,660,25000,50,1,sine
+6.000,660,25000,50,1,sine
+~~~
+
+Here `stimulus_hz` is the commanded rate of duty modulation, not the carrier. `duty_percent` is the mean duty setting, and `duty_depth_percent` is the peak deviation from that mean; the tool verifies that the resulting duty range stays between 0 and 100%. `carrier_hz` should be the carrier measured at the fan PWM pin, not merely the timer's configured value. The `waveform` field records the applied envelope shape (for example `sine`, `triangle`, or `square`).
+
+Example:
+
+~~~bash
+python3 tools/fan_audio_capture.py modulation \
+  --wav captures/fan-duty-modulation.wav \
+  --log captures/fan-duty-modulation.csv \
+  --fft-size 16384 \
+  --hop-ms 100 \
+  --search-band-hz 10 \
+  --carrier-min-hz 21000 \
+  --carrier-max-hz 28000 \
+  --output results/fan-duty-modulation.json
+~~~
+
+The report measures the strongest microphone FFT bin around the logged stimulus frequency. It records measured windows and excludes windows whose FFT frames overlap a change in stimulus frequency, carrier, duty setting, depth or waveform. The step log must cover the entire WAV analysis interval; extrapolation is disabled.
+
+This provides a repeatable way to inspect a physical recording. It does **not** prove that the fan produces the tone because of the PWM stimulus, that the fan manufacturer permits rapid duty modulation, or that the fan remains safe and thermally adequate. Keep the carrier in the exact fan's documented range, use a non-critical bench fan, and retain independent current, tach and temperature monitoring. The analyzer does not infer calibrated SPL.
+
 ## B. Tachometer step response
 
 The `steps` subcommand expects:
@@ -89,7 +126,7 @@ For every target transition, the report includes:
 
 A segment that ends before the response settles is reported as unsettled, not assigned a fabricated settling time. The settling calculation is based only on observed samples; it does not prove future stability.
 
-## C. Capture procedure and provenance
+## D. Capture procedure and provenance
 
 For each fan, create a unique capture ID and record exact manufacturer/model/revision, blade count, tach PPR, documented PWM carrier range, actual measured carrier frequency, commanded duty, supply voltage, fan orientation, shroud/grille configuration, ambient conditions, microphone model/calibration, microphone position/distance/angle, preamp gain, sample rate/bit depth, and any audio processing. For a separate fixed-carrier duty-modulation investigation, also record modulation frequency, waveform and depth. Preserve raw WAV and CSV bytes and record their SHA-256 hashes with the report.
 

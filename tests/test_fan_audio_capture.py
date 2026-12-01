@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 
 from tools.fan_audio_capture import (
+    analyze_modulation_spectrum,
     analyze_spectrum,
     analyze_step_response,
     interpolate_rpm,
@@ -64,6 +65,15 @@ class FanAudioCaptureTests(unittest.TestCase):
         with path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["timestamp_s", "rpm"])
+            writer.writerows(rows)
+
+    def write_modulation_log(self, path: Path, rows: list[tuple[float, float, float, float, float, str]]) -> None:
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow([
+                "timestamp_s", "stimulus_hz", "carrier_hz",
+                "duty_percent", "duty_depth_percent", "waveform",
+            ])
             writer.writerows(rows)
 
     def write_step_log(self, path: Path, rows: list[tuple[float, float, float]]) -> None:
@@ -140,6 +150,85 @@ class FanAudioCaptureTests(unittest.TestCase):
                 wav_path, blade_count=7, rpm_log_path=rpm_path,
                 fft_size=4096, hop_ms=250, search_band_hz=10,
             )
+
+    def test_modulation_spectrum_measures_tone_with_fixed_in_range_carrier(self):
+        wav_path = self.root / "modulation.wav"
+        log_path = self.root / "modulation.csv"
+        self.write_wav(wav_path, frequency_hz=440.0, duration_s=2.0)
+        self.write_modulation_log(log_path, [
+            (0.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+            (2.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+        ])
+        report = analyze_modulation_spectrum(
+            wav_path, log_path, fft_size=4096, hop_ms=250.0, search_band_hz=4.0,
+        )
+        self.assertEqual(report["analysis"], "fan_duty_modulation_tone_spectrum")
+        self.assertGreater(report["window_counts"]["measured"], 0)
+        measured = next(window for window in report["windows"] if window["status"] == "measured")
+        self.assertEqual(measured["carrier_hz"], 25000.0)
+        self.assertEqual(measured["duty_depth_percent"], 1.0)
+        self.assertAlmostEqual(measured["measurement"]["peak_frequency_hz"], 440.0)
+        self.assertGreater(measured["measurement"]["prominence_db"], 10.0)
+
+    def test_modulation_rejects_out_of_range_carrier(self):
+        wav_path = self.root / "modulation.wav"
+        log_path = self.root / "modulation.csv"
+        self.write_wav(wav_path, frequency_hz=440.0, duration_s=1.0)
+        self.write_modulation_log(log_path, [
+            (0.0, 440.0, 440.0, 50.0, 1.0, "sine"),
+            (1.0, 440.0, 440.0, 50.0, 1.0, "sine"),
+        ])
+        with self.assertRaisesRegex(ValueError, "out-of-range carrier experiments are not analyzed"):
+            analyze_modulation_spectrum(wav_path, log_path, fft_size=4096)
+
+    def test_modulation_excludes_windows_crossing_stimulus_step(self):
+        wav_path = self.root / "modulation.wav"
+        log_path = self.root / "modulation.csv"
+        self.write_wav(wav_path, frequency_hz=440.0, duration_s=3.0)
+        self.write_modulation_log(log_path, [
+            (0.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+            (1.5, 660.0, 25000.0, 50.0, 1.0, "sine"),
+            (3.0, 660.0, 25000.0, 50.0, 1.0, "sine"),
+        ])
+        report = analyze_modulation_spectrum(
+            wav_path, log_path, fft_size=4096, hop_ms=250.0,
+        )
+        self.assertGreater(report["window_counts"]["transition_excluded"], 0)
+        self.assertTrue(
+            all(
+                window["status"] == "transition_window_excluded"
+                for window in report["windows"]
+                if 1.25 <= window["start_s"] < 1.5
+            )
+        )
+
+    def test_modulation_log_refuses_time_extrapolation(self):
+        wav_path = self.root / "modulation.wav"
+        log_path = self.root / "modulation.csv"
+        self.write_wav(wav_path, frequency_hz=440.0, duration_s=1.0)
+        self.write_modulation_log(log_path, [
+            (0.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+            (0.25, 440.0, 25000.0, 50.0, 1.0, "sine"),
+        ])
+        with self.assertRaisesRegex(ValueError, "extrapolation is disabled"):
+            analyze_modulation_spectrum(wav_path, log_path, fft_size=4096)
+
+    def test_modulation_cli_writes_json_report(self):
+        wav_path = self.root / "modulation.wav"
+        log_path = self.root / "modulation.csv"
+        output = self.root / "modulation-report.json"
+        self.write_wav(wav_path, frequency_hz=440.0, duration_s=1.0)
+        self.write_modulation_log(log_path, [
+            (0.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+            (1.0, 440.0, 25000.0, 50.0, 1.0, "sine"),
+        ])
+        result = main([
+            "modulation", "--wav", str(wav_path), "--log", str(log_path),
+            "--fft-size", "4096", "--output", str(output),
+        ])
+        self.assertEqual(result, 0)
+        report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["analysis"], "fan_duty_modulation_tone_spectrum")
 
     def test_invalid_fft_size_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "power of two"):

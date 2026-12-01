@@ -23,7 +23,7 @@ import wave
 from pathlib import Path
 from typing import Any, Iterable
 
-REPORT_VERSION = "1.0"
+REPORT_VERSION = "1.1"
 MIN_FFT_SIZE = 1024
 MAX_FFT_SIZE = 65536
 SUPPORTED_SAMPLE_WIDTHS = (1, 2, 3, 4)
@@ -405,6 +405,211 @@ def analyze_spectrum(
     }
 
 
+
+def _read_modulation_log(path: str | Path) -> list[dict[str, Any]]:
+    """Read piecewise-constant stimulus metadata synchronized to a microphone WAV."""
+    csv_path = Path(path)
+    records: list[dict[str, Any]] = []
+    with csv_path.open("r", newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        required = {
+            "timestamp_s",
+            "stimulus_hz",
+            "carrier_hz",
+            "duty_percent",
+            "duty_depth_percent",
+            "waveform",
+        }
+        missing = required - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(
+                f"{csv_path}: missing required column(s): {', '.join(sorted(missing))}"
+            )
+        for row_number, row in enumerate(reader, start=2):
+            timestamp = _finite_csv_number(row.get("timestamp_s"), "timestamp_s", row_number)
+            stimulus = _finite_csv_number(row.get("stimulus_hz"), "stimulus_hz", row_number)
+            carrier = _finite_csv_number(row.get("carrier_hz"), "carrier_hz", row_number)
+            duty = _finite_csv_number(row.get("duty_percent"), "duty_percent", row_number)
+            depth = _finite_csv_number(row.get("duty_depth_percent"), "duty_depth_percent", row_number)
+            waveform = (row.get("waveform") or "").strip().lower()
+            if timestamp < 0.0:
+                raise ValueError(f"CSV row {row_number}: timestamp_s must be non-negative")
+            if stimulus <= 0.0:
+                raise ValueError(f"CSV row {row_number}: stimulus_hz must be greater than zero")
+            if carrier <= 0.0:
+                raise ValueError(f"CSV row {row_number}: carrier_hz must be greater than zero")
+            if not 0.0 <= duty <= 100.0:
+                raise ValueError(f"CSV row {row_number}: duty_percent must be between 0 and 100")
+            if depth < 0.0 or duty - depth < 0.0 or duty + depth > 100.0:
+                raise ValueError(
+                    f"CSV row {row_number}: duty modulation depth must keep duty within 0–100 percent"
+                )
+            if not waveform:
+                raise ValueError(f"CSV row {row_number}: waveform must be non-empty")
+            if records and timestamp <= records[-1]["timestamp_s"]:
+                raise ValueError(f"CSV row {row_number}: timestamp_s must be strictly increasing")
+            records.append({
+                "timestamp_s": timestamp,
+                "stimulus_hz": stimulus,
+                "carrier_hz": carrier,
+                "duty_percent": duty,
+                "duty_depth_percent": depth,
+                "waveform": waveform,
+            })
+    if len(records) < 2:
+        raise ValueError("modulation log must contain at least two samples")
+    return records
+
+
+def _modulation_state_index(
+    records: list[dict[str, Any]],
+    timestamps: list[float],
+    timestamp_s: float,
+) -> int:
+    """Return the active step-state index; logs use zero-order hold, never extrapolate."""
+    if timestamp_s < timestamps[0] or timestamp_s > timestamps[-1]:
+        raise ValueError(
+            f"audio window at {timestamp_s:.6g} s is outside modulation log range "
+            f"({timestamps[0]:.6g}–{timestamps[-1]:.6g} s); extrapolation is disabled"
+        )
+    return bisect.bisect_right(timestamps, timestamp_s) - 1
+
+
+def analyze_modulation_spectrum(
+    wav_path: str | Path,
+    log_path: str | Path,
+    *,
+    fft_size: int = 16384,
+    hop_ms: float = 100.0,
+    search_band_hz: float = 10.0,
+    carrier_min_hz: float = 21000.0,
+    carrier_max_hz: float = 28000.0,
+) -> dict[str, Any]:
+    """Measure microphone peaks at a logged duty-modulation stimulus frequency.
+
+    Each CSV row defines a piecewise-constant test setting beginning at
+    timestamp_s. FFT windows that cross any setting transition are marked
+    and excluded from the tone measurement.
+    """
+    if isinstance(fft_size, bool) or not isinstance(fft_size, int):
+        raise ValueError("fft_size must be an integer")
+    if fft_size < MIN_FFT_SIZE or fft_size > MAX_FFT_SIZE or fft_size & (fft_size - 1):
+        raise ValueError(
+            f"fft_size must be a power of two from {MIN_FFT_SIZE} through {MAX_FFT_SIZE}"
+        )
+    hop_ms = _positive_finite(hop_ms, "hop_ms")
+    search_band_hz = _positive_finite(search_band_hz, "search_band_hz")
+    carrier_min_hz = _positive_finite(carrier_min_hz, "carrier_min_hz")
+    carrier_max_hz = _positive_finite(carrier_max_hz, "carrier_max_hz")
+    if carrier_min_hz >= carrier_max_hz:
+        raise ValueError("carrier_min_hz must be less than carrier_max_hz")
+
+    records = _read_modulation_log(log_path)
+    for row_number, record in enumerate(records, start=2):
+        carrier = record["carrier_hz"]
+        if carrier < carrier_min_hz or carrier > carrier_max_hz:
+            raise ValueError(
+                f"modulation log row {row_number}: carrier_hz {carrier:.6g} is outside "
+                f"the configured {carrier_min_hz:.6g}–{carrier_max_hz:.6g} Hz range; "
+                "out-of-range carrier experiments are not analyzed"
+            )
+
+    wav_metadata, samples = read_pcm_wav(wav_path)
+    sample_rate = int(wav_metadata["sample_rate_hz"])
+    hop_samples = max(1, round(sample_rate * hop_ms / 1000.0))
+    if len(samples) < fft_size:
+        raise ValueError(
+            f"WAV has {len(samples)} samples; at least {fft_size} are required for the selected FFT size"
+        )
+
+    timestamps = [record["timestamp_s"] for record in records]
+    state_fields = (
+        "stimulus_hz",
+        "carrier_hz",
+        "duty_percent",
+        "duty_depth_percent",
+        "waveform",
+    )
+    windows: list[dict[str, Any]] = []
+    for start in range(0, len(samples) - fft_size + 1, hop_samples):
+        start_s = start / sample_rate
+        end_s = (start + fft_size - 1) / sample_rate
+        center_s = (start + (fft_size - 1) / 2.0) / sample_rate
+        start_index = _modulation_state_index(records, timestamps, start_s)
+        end_index = _modulation_state_index(records, timestamps, end_s)
+        center_index = _modulation_state_index(records, timestamps, center_s)
+        state = records[center_index]
+        crossed_transition = any(
+            any(records[index][field] != state[field] for field in state_fields)
+            for index in range(start_index, end_index + 1)
+        )
+        window = {
+            "start_s": start_s,
+            "center_s": center_s,
+            "end_s": end_s,
+            "expected_tone_hz": state["stimulus_hz"],
+            "carrier_hz": state["carrier_hz"],
+            "duty_percent": state["duty_percent"],
+            "duty_depth_percent": state["duty_depth_percent"],
+            "waveform": state["waveform"],
+        }
+        if crossed_transition:
+            window["status"] = "transition_window_excluded"
+            windows.append(window)
+            continue
+
+        expected_hz = float(state["stimulus_hz"])
+        if expected_hz >= sample_rate / 2.0:
+            raise ValueError(
+                f"stimulus_hz {expected_hz:.6g} must be below WAV Nyquist "
+                f"({sample_rate / 2.0:.6g} Hz)"
+            )
+        magnitudes, _ = spectrum_magnitudes(samples[start : start + fft_size])
+        measurement = _tone_measurement(
+            magnitudes, sample_rate, expected_hz, search_band_hz
+        )
+        window["status"] = "measured"
+        window["measurement"] = measurement
+        windows.append(window)
+
+    source = Path(log_path)
+    measured_count = sum(window["status"] == "measured" for window in windows)
+    return {
+        "report_version": REPORT_VERSION,
+        "analysis": "fan_duty_modulation_tone_spectrum",
+        "capture": wav_metadata,
+        "stimulus_log": {
+            "path": str(source),
+            "sha256": sha256_file(source),
+            "record_count": len(records),
+            "timestamp_semantics": "piecewise-constant settings; each row applies from timestamp_s until the next row",
+            "carrier_frequency_range_hz": {
+                "minimum": carrier_min_hz,
+                "maximum": carrier_max_hz,
+            },
+        },
+        "parameters": {
+            "fft_size_samples": fft_size,
+            "fft_bin_width_hz": sample_rate / fft_size,
+            "hop_ms": hop_ms,
+            "search_band_hz": search_band_hz,
+            "window": "Hann",
+        },
+        "window_counts": {
+            "measured": measured_count,
+            "transition_excluded": len(windows) - measured_count,
+        },
+        "windows": windows,
+        "interpretation_limits": [
+            "the stimulus frequency is the logged duty-modulation command, not the PWM carrier",
+            "carrier frequency is checked against the configured range but is not independently measured by this tool",
+            "spectral levels are dBFS from normalized PCM, not calibrated dB SPL",
+            "a microphone peak near the stimulus frequency does not establish causality, stable fan operation, cooling adequacy, or suitability as a musical voice",
+            "transition-crossing FFT windows are excluded; capture and stimulus log must share a synchronized time base",
+            "this command analyzes captures only and never generates PWM or controls fan hardware",
+        ],
+    }
+
 def _read_step_log(path: str | Path) -> list[dict[str, float]]:
     csv_path = Path(path)
     records: list[dict[str, float]] = []
@@ -626,6 +831,23 @@ def build_parser() -> argparse.ArgumentParser:
     spectrum.add_argument("--harmonics", type=int, default=4)
     spectrum.add_argument("--output", help="optional JSON report path")
 
+    modulation = subparsers.add_parser(
+        "modulation",
+        help="measure a microphone tone near a logged duty-modulation frequency with a fixed in-range PWM carrier",
+    )
+    modulation.add_argument("--wav", required=True, help="uncompressed integer PCM WAV (mono/stereo)")
+    modulation.add_argument(
+        "--log",
+        required=True,
+        help="CSV with timestamp_s,stimulus_hz,carrier_hz,duty_percent,duty_depth_percent,waveform",
+    )
+    modulation.add_argument("--fft-size", type=int, default=16384)
+    modulation.add_argument("--hop-ms", type=float, default=100.0)
+    modulation.add_argument("--search-band-hz", type=float, default=10.0)
+    modulation.add_argument("--carrier-min-hz", type=float, default=21000.0)
+    modulation.add_argument("--carrier-max-hz", type=float, default=28000.0)
+    modulation.add_argument("--output", help="optional JSON report path")
+
     steps = subparsers.add_parser(
         "steps",
         help="measure RPM rise, settling and overshoot from target/measured tach CSV",
@@ -652,12 +874,23 @@ def main(argv: list[str] | None = None) -> int:
                 harmonic_count=args.harmonics,
             )
             inputs = [args.wav] + ([args.rpm_log] if args.rpm_log else [])
-        else:
+        elif args.command == "steps":
             report = analyze_step_response(
                 args.csv,
                 settling_tolerance_fraction=args.settling_tolerance_percent / 100.0,
             )
             inputs = [args.csv]
+        else:
+            report = analyze_modulation_spectrum(
+                args.wav,
+                args.log,
+                fft_size=args.fft_size,
+                hop_ms=args.hop_ms,
+                search_band_hz=args.search_band_hz,
+                carrier_min_hz=args.carrier_min_hz,
+                carrier_max_hz=args.carrier_max_hz,
+            )
+            inputs = [args.wav, args.log]
         if args.output:
             write_json_report(report, args.output, inputs)
         else:
