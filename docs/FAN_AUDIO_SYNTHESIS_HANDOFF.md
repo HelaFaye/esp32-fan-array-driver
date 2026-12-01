@@ -80,6 +80,24 @@ The analyzed melody spans approximately G4 (392 Hz), G♯4 (415 Hz), E5 (659 Hz)
 
 The 7- and 9-blade columns are examples only. No blade count or RPM capability is established for the selected physical fans. Confirm each fan's blade count, safe RPM range, stable minimum, tach pulses/revolution, and acoustic spectrum before enabling this mapping. Per-fan octave folding or transposition may be needed to fit the real envelope.
 
+## Simulator integration: steady-state blade-pass pitch screen
+
+A companion steady-state BPF/pitch feasibility screen now exists in the MI50 cooling simulator on branch [`wip/fan-acoustic-kinematics`](https://github.com/HelaFaye/mi50-duct_shroud-sim-/tree/wip/fan-acoustic-kinematics), as draft PR [#1](https://github.com/HelaFaye/mi50-duct_shroud-sim-/pull/1). Its documentation is [`docs/FAN_ACOUSTIC_SIMULATION.md`](https://github.com/HelaFaye/mi50-duct_shroud-sim-/blob/wip/fan-acoustic-kinematics/docs/FAN_ACOUSTIC_SIMULATION.md).
+
+The simulator already solves measured fan/system operating points and interpolates the source report's point-level RPM at each mathematical intersection. The new browser screen takes that RPM plus an explicitly user-entered blade count and calculates:
+
+[
+f_{BPF}=\frac{B\times RPM}{60}
+]
+
+It also reports the nearest equal-tempered note and cents deviation. The screen keeps BPF separate from the existing broadband SPL budget and does not infer tone amplitude, spectrum, motor/commutation masking, shroud transfer function, resonance, timbre, or transient response.
+
+Use this as the **steady-state kinematic feasibility layer**, not as an acoustic plant model or a firmware control oracle. The measured Noctua Cybenetics datasets are laboratory fan data; the system resistance may still be a hypothetical screening input unless a compatible measured system curve is supplied. The current simulator applies one shared PWM setting to identical parallel fans, so it does not represent four separately scheduled musical voices.
+
+The blade-count field is intentionally blank by default. It must be populated from the exact candidate fan. The simulator branch's pull-request CI passed on commit `7a2b85293204ccc3d725d6f16e226e76bf263d56`, runs [46600537133](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600537133) and [46600529527](https://github.com/HelaFaye/mi50-duct_shroud-sim-/actions/runs/46600529527). The PR remains draft and unmerged.
+
+Firmware A1/A2 still require actual fan characterization and a physical note proof. In particular, this simulator screen does not replace measuring BPF prominence or RPM attack/release on the physical fan.
+
 ## Non-negotiable control and safety rules
 
 1. **Cooling wins.** The final fan target must be arbitrated after the audio request: hardware/fault limits, thermal cooling demand and validated minimum RPM override the music target.
