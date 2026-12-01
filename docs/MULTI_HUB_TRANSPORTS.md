@@ -34,7 +34,7 @@ The reference design uses:
 - one-hot selection; and
 - shared SPI SCK/MOSI/MISO with CS framed by the `CS_STROBE` line.
 
-The reference maximum is 240 selected SPI targets per chain (15 × 16). Up to seven whitelisted chain addresses may share one I2C bus, for 1,680 addressable targets. These are protocol address limits, **not a supported fan-count claim**. The reference ATtiny412 selector node has one hardware-gated channel, so one such selector per four-port hub gives 15 hubs / 60 fan channels per chain. Seven such chains on one shared I2C bus gives an addressing ceiling of 105 hubs / 420 fan channels. Higher-channel selector MCUs or external gates can increase targets per node, subject to board design.
+The reference maximum is 240 selected SPI targets per chain (15 × 16), and up to seven whitelisted chain addresses may share one I2C bus. These are optional protocol address limits, **not a supported fan-count claim**. With one-channel ATtiny412 selectors, this would mean up to 15 remote controller modules per chain. If each module locally controlled four fans, that would correspond to an addressing ceiling of 60 local fan ports per chain—not 60 direct fan endpoints. Higher-channel selector MCUs or external gates can increase remote SPI endpoints per node, subject to board design.
 
 Several chains sharing one I2C bus require distinct whitelisted addresses and distinct `CS_STROBE` pins. The host must enforce one-hot selection across all chains on that bus. Separate I2C pin sets create independent chains, but still need separate SPI/strobe routing and a measured host/resource budget.
 
@@ -42,7 +42,7 @@ Several chains sharing one I2C bus require distinct whitelisted addresses and di
 
 **In the optional remote-module topology, one selected I2SPI channel maps to one SPI-capable fan-controller module.** That module's own MCU runs the local PWM/tach control for the fans attached to it. The ATtiny selector only gates chip select; it does not drive a fan.
 
-The selected fan-hub endpoint must:
+A remote SPI-controller endpoint, if this optional path is adopted, must:
 - implement an ESP32-S3 SPI-slave interface;
 - keep MISO high-impedance while its chip-select is inactive;
 - expose a versioned fan-hub application protocol;
@@ -50,7 +50,7 @@ The selected fan-hub endpoint must:
 - return an identity/capability block and lower-rate telemetry; and
 - maintain its own local tach feedback, 1 kHz controller, thermal/fault policy and communications-loss behavior.
 
-The local controller does not depend on I2SPI polling. High-rate tach timestamps and the inner speed/phase loop remain on the hub. I2SPI is the supervisory command/telemetry plane, not a remote PWM generator.
+A remote module's local controller does not depend on I2SPI polling. High-rate tach timestamps and its inner speed/phase loop remain local. I2SPI is only a supervisory command/telemetry plane, not a remote PWM generator.
 
 ### Fan-hub SPI application protocol
 
@@ -62,7 +62,7 @@ The fan protocol must include identity/capability discovery, protocol version, s
 
 The protocol address ceiling is not the practical system ceiling. The reference I2SPI specification identifies the limiting factors:
 
-1. **Bus time:** all selected targets on a host share one SPI data bus and the host's I2C selection bandwidth. At the reference 400 kHz I2C setting an ARM frame is about 95 µs; the reference sensor workload reaches its practical limit long before all 240 targets are polled at high rate. Fan hubs send low-rate setpoints and telemetry while running their own high-rate control, so the sensor example cannot be reused as a fan-array capacity benchmark. We must benchmark the actual command/telemetry frame sizes, number of hubs and update cadence.
+1. **Bus time:** all selected targets on a host share one SPI data bus and the host's I2C selection bandwidth. At the reference 400 kHz I2C setting an ARM frame is about 95 µs; the reference sensor workload reaches its practical limit long before all 240 targets are polled at high rate. Remote fan-controller modules would send low-rate setpoints and telemetry while running their own high-rate local control, so the sensor example cannot be reused as a fan-array capacity benchmark. We must benchmark the actual command/telemetry frame sizes, number of hubs and update cadence.
 2. **I2C capacitance:** more nodes and cable increase line capacitance. A full 15-node chain needs stronger pull-ups than the short-chain default; long chains may need lower I2C rate, an active buffer or shorter chains.
 3. **SPI signal integrity:** the reference recommends starting at 4 MHz on cable and measuring before increasing. 8–12 MHz is an expectation for short runs, not a guaranteed rate. All fan hubs share the selected SPI bus.
 4. **Selector-node power:** the I2SPI 3.3 V VBUS powers low-current selector nodes, not fan hubs or fan motors. A 32 AWG flat chain has a constrained current/voltage-drop budget; specify cable gauge/length and selector-node population.
@@ -82,13 +82,13 @@ Use the dedicated sync edge when software timing measurements cannot meet the ac
 
 ## 7. Wireless and power alternatives
 
-ESP-NOW is retained as an optional wireless management/coordination transport for arrays where a wired harness is impractical. It is not the default wired expansion path. A hub must have a single command authority/lease at a time; wireless messages must not race I2SPI commands. Any wireless deployment still needs authenticated pairing, per-hub credentials, replay protection and measured timing bounds.
+ESP-NOW is an optional wireless management/coordination transport. I2SPI is an optional wired transport for remote SPI-controller modules. A remote controller must have a single command authority/lease at a time; wireless messages must not race wired commands. Any wireless deployment still needs authenticated pairing, per-hub credentials, replay protection and measured timing bounds.
 
 PoE/Ethernet is a later fixed-installation option requiring external Ethernet, magnetics, a standards-compliant IEEE 802.3 Powered Device interface and suitable power conversion. PoE powers hub electronics only unless a separate fan-power distribution design is engineered. A generic SPI Ethernet module is not automatically PoE-capable.
 
 ## 8. Failure semantics
 
-1. Local fan control continues if the Master Router, I2SPI chain, C5, USB host or wireless link disappears.
+1. Direct-wired local fan control continues without a Master Router, I2SPI chain, C5, USB host or wireless link. A remote module also retains local fan control if its supervisory connection disappears.
 2. A hub accepts only validated, versioned, bounded commands with a finite lease.
 3. When the lease expires, the hub returns to its locally stored standalone cooling policy; it does not stop the fans or wait for the router.
 4. Local thermal/fault limits override all remote speed, phase and acoustic requests.

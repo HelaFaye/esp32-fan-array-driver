@@ -26,25 +26,25 @@ The [normative I2SPI v3 specification](https://github.com/HelaFaye/SlimeVR-Track
 - a shared SPI SCK/MOSI/MISO bus; and
 - `CS_STROBE` to frame the selected target's chip-select in hardware.
 
-The selector MCU does not carry fan data and does not perform fan control. The SPI data goes directly between the Router and the selected fan-hub SPI target.
+The selector MCU does not carry fan data and does not perform fan control. If this optional topology is used, SPI data goes directly between the Router and the selected remote fan-controller module.
 
-## 3. Fan-hub target mapping
+## 3. Optional remote-controller target mapping
 
-One selected target represents **one fan-hub MCU**. The initial mapping is one four-port hub per one-channel selector node:
+One selected target represents **one SPI-capable fan-controller module**, not one raw fan. Each module must provide the local PWM/tach interfaces and fan-control logic for its attached fans. The base four-port hub remains directly wired and does not appear on this bus unless it is deliberately built as a remote SPI endpoint.
 
-| I2SPI target | SPI device selected | Local fan channels |
+| I2SPI target | Optional SPI endpoint | Local fan ports |
 |---|---|---:|
-| node 1 / channel 0 | fan hub 1 ESP32-S3 SPI slave | 4 |
-| node 2 / channel 0 | fan hub 2 ESP32-S3 SPI slave | 4 |
+| node 1 / channel 0 | remote fan-controller module 1 | implementation-defined |
+| node 2 / channel 0 | remote fan-controller module 2 | implementation-defined |
 | ... | ... | ... |
-| node 15 / channel 0 | fan hub 15 ESP32-S3 SPI slave | 4 |
+| node 15 / channel 0 | remote fan-controller module 15 | implementation-defined |
 
-The reference ATtiny412 selector has one channel, so it maps naturally to one SPI fan-hub target. ATtiny414/814/1614-class nodes or external gating can provide more channels per selector node, but that is a later hardware choice. The target's ESP32-S3 must implement SPI slave mode and must not drive MISO while deselected. If the S3 SPI peripheral does not guarantee the required high-impedance behavior in the chosen configuration, add a reviewed tri-state buffer.
+The reference ATtiny412 selector has one gated channel, so it maps to one remote SPI endpoint. Higher-channel selector MCUs or external gates can serve more than one SPI endpoint per node, but require separate hardware review. A remote endpoint's MCU must implement SPI-slave mode and must not drive MISO while deselected. If its SPI peripheral does not guarantee high-impedance behavior, add a reviewed tri-state buffer.
 
 Addressing ceilings:
 - I2SPI v3: 15 nodes × 16 channels = **240 SPI targets per chain**.
 - Up to 7 whitelisted chains can share one I2C bus: **1,680 targets per shared I2C bus**.
-- With the reference one-channel ATtiny412 per four-port hub: **15 hubs / 60 fan channels per chain** and **105 hubs / 420 fan channels per shared I2C bus**.
+- If each remote endpoint happens to control four local fan ports, the addressing-only ceiling would be 15 such modules / 60 local ports per chain and 105 modules / 420 ports across seven chains. This is not a capacity or product configuration claim.
 
 Those are addressing ceilings only, not validated fan-array capacities. Practical scale is limited by shared SPI and I2C transaction time, update cadence, cable capacitance, SPI signal integrity, selector-node VBUS current, host peripheral resources, and physical topology.
 
@@ -52,7 +52,7 @@ Those are addressing ceilings only, not validated fan-array capacities. Practica
 
 I2SPI v3 does not define fan PWM registers, RPM targets, tach telemetry, command leases or timed commits. Those belong to the separate [fan-hub SPI application protocol](FAN_HUB_SPI_PROTOCOL.md).
 
-The fan-hub SPI protocol defines:
+For an optional remote fan-controller endpoint, the application protocol defines:
 - protocol identity, version, hub ID and capability flags;
 - bounded per-channel RPM targets (the first endpoint does not accept remote phase offsets or profiles);
 - request sequence, acknowledgement/status and CRC;
@@ -61,7 +61,7 @@ The fan-hub SPI protocol defines:
 - finite command leases and safe stale/duplicate-command behavior; and
 - scheduled apply times only after clock offset/uncertainty are known.
 
-The Master Router must never send direct 1 kHz PWM writes. It sends supervisory setpoints and reads telemetry at a rate established by bus-budget measurements. Each fan hub performs the 1 kHz local loop and buffers its own tach-edge data.
+The Master Router must never send direct 1 kHz PWM writes. It sends supervisory setpoints and reads telemetry at a rate established by bus-budget measurements. Each remote controller module performs its own local loop and buffers its own tach-edge data.
 
 ### 4.1 Optional remote-module response-readiness design
 
@@ -71,11 +71,11 @@ This keeps the existing I2SPI v3 selection plane and its external hardware chip-
 
 **Local signal and selector status**
 
-- The fan-hub S3 provides one 3.3 V `SPI_READY` output connected by a local PCB trace to the fan-hub selector's ATtiny412 PA3 input (physical package pin 7). This is not an RJ45 conductor and is not routed between hubs.
-- In the generic ATtiny412 reference node, PA3 is `PinSensorPower`, used to drive a sensor-rail pass FET. A fan-hub selector does not switch a remote sensor rail: fans use the hub's local fan-power design. Its dedicated firmware variant must therefore remove the sensor-power output/FET function and use PA3 only as `SPI_READY`. Do not connect the generic sensor-power FET to this net or reuse the generic sensor-node binary unchanged.
+- The optional remote controller's S3 provides one 3.3 V `SPI_READY` output connected by a local PCB trace to its ATtiny412 selector's PA3 input (physical package pin 7). This is not an RJ45 conductor and is not routed between modules.
+- In the generic ATtiny412 reference node, PA3 is `PinSensorPower`, used to drive a sensor-rail pass FET. The remote controller module has its own fan-power design; its selector variant must remove the sensor-power output/FET function and use PA3 only as `SPI_READY`. Do not connect the generic sensor-power FET to this net or reuse the generic sensor-node binary unchanged.
 - Preserve the ATtiny412 reference functions on PA1/PA2 (I2C), PA6 (CS_STROBE input), PA7 (hardware-gated chip-select output) and PA0 (UPDI). The existing external combinational gate remains `CS = CS_STROBE OR ARMED_N`; the selector MCU does not bit-bang SPI chip select.
 - The READY net must fail low (not ready) while either MCU is reset or unpowered. Provide a hardware pull-down at the selector input, and initialize the S3 output low before starting the SPI peripheral. Final pull-down value, series protection and power-sequencing details belong in the reviewed carrier/selector schematic.
-- Extend the four-byte I2SPI identity status byte for this fan-hub selector variant: bit 4 = `SPI_TRANSACTION_READY`; bit 5 = `SPI_READY_SUPPORTED`. The selector sets bit 5 to advertise this extension and samples PA3 when servicing the I2C identity read to report bit 4. The identity block remains four bytes; the standard eight-conductor cable and three-byte I2SPI command frame do not change. Generic sensor selector nodes leave these fan-hub-specific bits clear.
+- Extend the four-byte I2SPI identity status byte for this optional remote-controller selector variant: bit 4 = `SPI_TRANSACTION_READY`; bit 5 = `SPI_READY_SUPPORTED`. The selector sets bit 5 to advertise this extension and samples PA3 during the I2C identity read to report bit 4. The identity block, cable and three-byte selection frame remain unchanged. Generic sensor selector nodes leave these remote-controller-specific bits clear.
 - The router must fail closed for a fan-hub target whose identity status lacks `SPI_READY_SUPPORTED`; it must not silently fall back to an assumed delay.
 
 `SPI_TRANSACTION_READY` means that exactly one complete 64-byte SPI-slave transaction descriptor has been accepted by the ESP-IDF driver queue and the next transaction may be clocked. The router's two-phase application state determines what that transaction is for: an initial request descriptor before a request, or the prepared response descriptor while a request is outstanding. The bit is not a statement that the fan controller is running, that the hub is thermally safe, or that arbitrary additional SPI transactions may be pipelined.
@@ -87,17 +87,17 @@ This keeps the existing I2SPI v3 selection plane and its external hardware chip-
 3. The transport task validates/processes the request, prepares the complete response in a private buffer, queues that response descriptor, and only then raises READY. No partially written response is exposed.
 4. The router reads the selected node's four-byte I2SPI identity block (`IDENTIFY` followed by read). If READY is low, it keeps CS_STROBE high and repeats the status read according to its scheduler/deadline policy. When READY is high, the outstanding-request state tells it to send the separate all-zero 64-byte poll and receive the queued response.
 5. After the response poll completes, READY goes low in the completion path. The transport task re-arms a receive descriptor and raises READY only after that descriptor is queued. The router checks READY again before issuing the next request.
-6. Only one application request may be outstanding per hub. The router validates response magic, version, kind, opcode, sequence, length and CRC. A missing/invalid response is a transport failure; it is never accepted as telemetry.
+6. Only one application request may be outstanding per remote module. The router validates response magic, version, kind, opcode, sequence, length and CRC. A missing/invalid response is a transport failure; it is never accepted as telemetry.
 
 The one-slot queue and READY level replace a guessed fixed turnaround delay. The implementation must prove the queue/ISR handoff, status transitions and timeout/retry behavior in qtests before hardware use. The S3 GPIO number remains deliberately unassigned until the exact SuperMini manufacturer/revision and carrier continuity are known.
 
-The integrated-S3 I2C-slave selector remains a possible later design, not the V1 choice. Revisit it only with a verified board pin budget and measured concurrent I2C-target/SPI-slave behavior; it must preserve the external hardware CS gate and must not interfere with Core 1 control.
+An integrated-S3 I2C-slave selector is another optional design alternative, not part of direct-wired V1. Revisit it only with a verified board pin budget and measured concurrent I2C-target/SPI-slave behavior; it must preserve the external hardware CS gate and must not interfere with local fan control.
 
 ## 5. Timing and synchronization
 
 I2SPI v3's `CS_STROBE` is the active-low SPI transaction framing signal. It toggles during SPI data transfers and only the selected channel's chip-select follows it. It is **not** a shared fan synchronization pulse and must not be repurposed as one.
 
-For the first I2SPI implementation, use timestamped request/response exchanges to estimate each hub's local-clock offset and uncertainty. Schedule future commands only when the reported uncertainty is within the configured budget. Measure asymmetry, bus contention, endpoint scheduling jitter and drift; do not assume software sync achieves sub-50 µs.
+If the optional remote-module I2SPI transport is implemented, use timestamped request/response exchanges to estimate each module's local-clock offset and uncertainty. Schedule future commands only when the reported uncertainty is within the configured budget. Measure asymmetry, bus contention, endpoint scheduling jitter and drift; do not assume software sync achieves sub-50 µs.
 
 For tighter mechanical phase synchronization, provide a separate `FAN_SYNC` hardware edge captured by every fan hub. The standard 8P8C I2SPI v3 cable already allocates all eight conductors, so this requires an additional conductor/cable or a separately reviewed revised harness. Keep FAN_SYNC electrically independent from CS_STROBE.
 

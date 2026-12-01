@@ -104,13 +104,13 @@ Safety priority remains:
 1. hardware fan-power protection and independent fault response;
 2. local temperature policy and validated RPM/duty envelope;
 3. tach/stall detection and communications-loss behavior;
-4. I2SPI/user RPM and phase requests; then
+4. bounded remote RPM and phase requests (I2SPI only if that optional transport is enabled); then
 5. MIDI/acoustic requests.
 
 A software fallback duty is not an independent hardware safety cutoff. Audio requests may not force a fan below a validated cooling minimum or outside its electrical/thermal limits.
 
 ## 9. Other transports
 
-ESP-NOW is retained as an optional wireless management/coordination path for arrays where a wired harness is not practical, not as the default wired expansion fabric. It must not compete with I2SPI as a second uncontrolled writer: one configured authority owns each hub's command lease. I2SPI is the primary wired fan-hub selection/data path.
+ESP-NOW is an optional wireless management/coordination path for arrays where a wired harness is not practical. I2SPI is an optional wired selection/data path only for remote SPI-controller modules. Whichever transport is used, one configured authority owns each remote hub's command lease; competing command writers are not allowed.
 
 PoE/Ethernet remains a possible later fixed-installation option that needs external Ethernet and a standards-compliant PoE PD/power front end. It does not replace the local fan-power design.

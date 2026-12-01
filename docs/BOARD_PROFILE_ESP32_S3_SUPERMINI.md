@@ -9,7 +9,7 @@
 - SDK: ESP-IDF 5.5.6.
 - Build target: `esp32s3`.
 - Initial V1: four fan ports.
-- Core 0 reserved for the future fan-hub SPI-slave protocol, I2SPI command-lease handling, USB host protocol and sensor/curve housekeeping. Optional ESP-NOW must not compete as a second command authority.
+- Core 0 handles USB host protocol and sensor/curve housekeeping. The fan-hub SPI-slave protocol and I2SPI command leases are optional remote-module features; optional ESP-NOW must not compete as a second command authority.
 - Core 1 owns LEDC/Pcnt/tach timestamp and the 1 kHz local control task.
 
 SuperMini is a third-party board format, not one fixed Espressif reference design. Confirm the chip/package marking, flash/PSRAM type, LED routing, regulator/USB wiring and exposed pads from the exact board batch before assigning the carrier PCB.
