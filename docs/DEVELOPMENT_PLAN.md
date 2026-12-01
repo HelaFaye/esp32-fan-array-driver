@@ -36,7 +36,23 @@ The firmware plan must distinguish three different kinds of evidence:
 | M6.8 | Standalone host, curves and temperature inputs | Not started | USB host protocol, NVS curves, TMP102/NTC acquisition and local behavior after finite I2SPI lease expiry |
 | M6.9 | Optional Master Router S3+C5 and multi-hub integration | Not started | Validate S3↔C5 link and the selected inter-hub transport. Use a two-hub I2SPI chain only if remote SPI-module expansion is chosen |
 | M6.10 | Cross-hub acoustic phase and array scaling | Not started | Measure phase error and acoustic result; demonstrate two-chain behavior before any expansion toward 64 channels |
-| M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or compliant Ethernet PD, isolated power and separate fan-power distribution |
+| M6.11 | Optional fan-acoustic audio synthesis (MIDI and WAV-to-score) | Proposed; reference WAV analyzed, no playback implementation | Characterize fan BPF/safe RPM/step response; prove one note physically; implement safety-arbitrated MIDI voices; convert supported PCM WAV to fan-score events |\n| M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or compliant Ethernet PD, isolated power and separate fan-power distribution |
+
+## Fan-acoustic audio synthesis contract
+
+Fan-based audio is an optional mode for the directly wired fan hub. The fans themselves are the acoustic sources; do not add a speaker/DAC as the primary output path. Use blade-pass frequency as the first measured pitch mechanism, with per-fan calibration:
+\[
+f_{BPF}=B\times RPM/60,\quad RPM_{target}=60f_{note}/B
+\]
+The calculated mapping is only a starting model; actual acoustic spectra and usable note range must be measured on the selected fan and shroud.
+
+MIDI note events can be assigned to one fan per voice (four concurrent fundamentals on the four-port V1). Basic PCM WAV support means WAV-to-pitch/rhythm/envelope analysis and conversion into a reduced fan-score, not direct playback of audio samples. Keep the 25 kHz four-wire PWM control carrier; do not attempt to encode audio in that carrier.
+
+The existing Core 1 task remains the sole owner of fan outputs and RPM controller state. A Core 0/host scheduler publishes bounded target snapshots to a safety arbiter. Cooling, thermal limits, faults, tach-loss response and hardware protections always override audio. Note-off returns to a safe cooling setpoint, never an automatic fan stop. Fan inertia, loudness/pitch coupling and the continuous cooling noise floor are expected limitations.
+
+The first reference is the user-supplied 28.984 s `(gizmo-sings).wav`; its hash and first-pass dominant pitch events are recorded in [the fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md). The WAV is not stored in the repository. No physical note output has yet been demonstrated.
+
+Implementation begins with physical fan acoustic/RPM characterization, followed by a single-fan note proof, MIDI scheduling, then WAV-to-score analysis. See [fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md) for analysis parameters, the approximate note timeline, test requirements and next-engineer instructions.
 
 ## V1 real-time controller contract
 
