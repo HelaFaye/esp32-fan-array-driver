@@ -1,10 +1,10 @@
 # System architecture
 
-_Status: four-port firmware V1 integration in progress; I2SPI scale-out is the selected wired architecture, not yet implemented or hardware-validated._
+_Status: four-port direct-wired firmware V1 integration in progress; I2SPI/ATtiny selection is an optional remote-module expansion path, not required for local fan control._
 
 ## 1. Governing system target
 
-The governing product target is a modular, deterministic 64-channel 4-pin PWM fan controller. The full-size proposal is a dual-MCU Master Router (ESP32-C5 + ESP32-S3) and modular fan hubs. The first hardware milestone is deliberately smaller: a four-port V1 hub. Two four-port hubs plus one Master Router provide an eight-fan testbed for I2SPI selection, fan-hub SPI transactions, clock synchronization and acoustic phase-stagger experiments before committing to eight-port hardware.
+The governing product target is a modular, deterministic 64-channel 4-pin PWM fan controller. The first hardware milestone is one four-port hub whose fans are wired directly to its local ESP32-S3 carrier. Scale beyond four fans by adding further local fan-control capacity. A dual-MCU Master Router (ESP32-C5 + ESP32-S3) and I2SPI selector fabric remain optional architecture for remote SPI-controller modules, not a requirement for the first hub.
 
 The current firmware work targets an **ESP32-S3 SuperMini-based four-port hub**. The SuperMini is a development/control module; the fan power, protection and signal-conditioning circuitry lives on a separate carrier PCB.
 
@@ -13,11 +13,11 @@ The current firmware work targets an **ESP32-S3 SuperMini-based four-port hub**.
 | Domain | MCU / core | Responsibilities |
 |---|---|---|
 | Fan-hub real-time control | ESP32-S3 Core 1 | Four independent LEDC PWM channels, four PCNT tach counters, falling-edge GPIO timestamp ISR, 1 kHz speed/phase controller, local fault state |
-| Fan-hub protocol / housekeeping | ESP32-S3 Core 0 | Planned SPI-slave fan-hub protocol, command leases, local curves, USB-C CDC/WebHID parser, temperature polling and telemetry |
-| Master wired expansion host | Master Router ESP32-S3 | I2SPI I2C-selection host, shared SPI master, master 64-bit timebase, hub discovery, scheduled setpoint distribution and telemetry collection |
+| Fan-hub protocol / housekeeping | ESP32-S3 Core 0 | Local curves, USB command interface, temperature polling and telemetry; optional SPI-slave protocol and leases only if remote-module networking is adopted |
+| Optional remote-module host | Master Router ESP32-S3 | If adopted: I2SPI I2C-selection host, shared SPI master, supervisory timebase, remote-module discovery, setpoint distribution and telemetry collection |
 | Master network/UI processor | Master Router ESP32-C5 | 5 GHz Wi-Fi 6 network/UI, REST/WebSocket/MQTT, OTA/orchestration; isolates network traffic from fan-hub real-time loops |
 
-Only the fan-hub Core 1 local control path is implemented in the current firmware slice. The I2SPI host, hub SPI-slave protocol and dual-MCU Master Router remain future work.
+The direct-wired fan-hub Core 1 control path is the base implementation. The I2SPI host, remote-module SPI-slave protocol and dual-MCU Master Router are optional future expansion work.
 
 ## 3. Four-port V1 peripheral allocation
 
@@ -51,9 +51,9 @@ The handoff notes that conventional four-pin PC fans commonly provide two tach p
 
 Local tach timestamps are not globally synchronized yet. Cross-hub mechanical phase alignment requires a shared master time model and/or a dedicated hardware synchronization edge. The current phase loop can only be treated as local-clock feedback until that work and physical timing measurements exist.
 
-## 5. I2SPI scale-out topology
+## 5. Optional I2SPI topology for remote controller modules
 
-For larger **wired** arrays, I2SPI is the selected expansion plane. The reference protocol separates I2C target selection from SPI data:
+I2SPI is not required for the directly wired four-port hub. It is an optional expansion plane if remote SPI-capable fan-controller modules are selected. The ATtiny selector selects a remote SPI endpoint; it does not directly drive a raw four-pin fan. Such a remote endpoint still needs its own fan-control electronics. The reference protocol separates I2C target selection from SPI data:
 
 1. The Master Router ESP32-S3 sends an I2C `ARM` frame naming one node/channel.
 2. The I2SPI selector node makes only that target's SPI chip-select respond to the shared `CS_STROBE`.
@@ -61,13 +61,13 @@ For larger **wired** arrays, I2SPI is the selected expansion plane. The referenc
 4. The selected four-port ESP32-S3 hub receives a fan-specific command or returns telemetry.
 5. All other fan hubs remain deselected and must keep their SPI MISO output high-impedance.
 
-**One I2SPI target represents one fan-hub MCU, not one fan PWM pin.** The target hub manages its own four fan ports. This preserves local control and avoids streaming tach samples or issuing per-millisecond PWM commands across the shared serial bus.
+**When this optional fabric is used, one I2SPI target represents one remote fan-controller MCU, not one bare fan or PWM pin.** That module manages its locally connected fans. This preserves local control and avoids streaming tach samples or issuing per-millisecond PWM commands across the shared serial bus.
 
-The reference v3 addressing limit is 15 node IDs × 16 gated channels = 240 SPI targets per chain. Up to seven whitelisted chains can share one I2C bus, subject to distinct chain addresses and distinct strobe pins. The reference ATtiny412 selector has one channel, so the initial one-channel-per-four-port-hub mapping is 15 hubs / 60 fan channels per chain and 105 hubs / 420 fan channels across seven chains on one shared I2C bus. Higher channel-count selector nodes can increase the target count per node, but no such fan-hub capacity is claimed until the node PCB and firmware are selected.
+These are optional fabric addressing limits, not fan-count requirements or demonstrated capacities. The reference v3 limit is 15 node IDs × 16 gated channels = 240 SPI targets per chain. With one-channel ATtiny412 selectors and one four-fan controller per target, the addressing ceiling would be 15 remote modules / 60 locally controlled fans per chain. Higher-channel selector nodes can change the mapping, but require separate hardware and firmware.
 
 These figures are addressing-only ceilings. All targets on the host share an SPI data bus and the host's I2C selection bandwidth. Command/telemetry rate, cable capacitance, SPI clock, chain power, wiring, topology, and host processing determine practical scale. I2SPI v3's reference 200 Hz sensor workload is not a direct fan-control benchmark; the fan protocol will be low-rate supervisory traffic while RPM and phase control remain local.
 
-The 8P8C I2SPI v3 pinout is a 3.3 V low-current signal cable, not a 12 V fan-power harness. Fan motor current and its return path must remain on separately engineered power wiring. The I2SPI selector-node supply must not be used as the fan-hub or fan-motor supply.
+If I2SPI is adopted, its 8P8C v3 pinout is a 3.3 V low-current signal cable, not a 12 V fan-power harness. Fan motor current and its return path remain on separately engineered power wiring. The selector-node supply must not be used as the fan-hub or fan-motor supply.
 
 See [I2SPI integration](I2SPI_INTEGRATION.md) and the [fan-hub SPI protocol draft](FAN_HUB_SPI_PROTOCOL.md).
 

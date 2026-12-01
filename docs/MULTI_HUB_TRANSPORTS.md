@@ -1,17 +1,17 @@
 # Multi-hub communication and power architecture
 
-**Status:** I2SPI is the selected wired expansion architecture. The local four-port fan controller is in implementation; the I2SPI host, fan-hub SPI target protocol, selector hardware and Master Router are not implemented or hardware-validated.
+**Status:** the local four-port fan controller is the baseline and wires its fans directly to the ESP32-S3 carrier. I2SPI/ATtiny selectors and the dual-MCU Master Router are optional remote-module expansion architecture, not required for local operation.
 
 ## 1. Governing topology
 
 The product remains modular: four-port V1 fan hubs first, scaling to larger fan arrays by adding hubs rather than extending the local real-time loop.
 
-The selected wired topology is:
+The optional remote-module topology, if adopted, is:
 - one Master Router containing an ESP32-C5 (5 GHz Wi-Fi 6/UI/network processor) and an ESP32-S3 (I2SPI host and master timebase);
-- one I2SPI selection/data fabric from the Router S3 to the fan hubs; and
-- each fan hub remains a local ESP32-S3 controller for four or more PWM fan ports.
+- an I2SPI selection/data fabric from the Router S3 to remote SPI-capable fan-controller modules; and
+- each remote module contains its own controller and locally connected fan ports. A bare four-pin fan is not an SPI endpoint.
 
-The first scale-out test is two four-port hubs (eight fans) on one I2SPI chain. This proves the selector path, hub SPI protocol, local autonomy and telemetry before moving to more nodes/chains or eight-port hubs.
+Scaling beyond four fans does not itself require I2SPI: add another local fan-control hub or a larger direct-wired carrier as appropriate. Only if remote SPI-controller modules are selected does a two-module I2SPI chain become a useful transport test.
 
 ## 2. Master Router partition
 
@@ -24,7 +24,7 @@ The handoff's C5↔S3 link remains a 20 MHz SPI link (C5 master, S3 slave) with 
 
 ## 3. I2SPI v3 selection plane
 
-The selected expansion plane reuses the [I2SPI v3 reference specification](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/blob/main/docs/I2SPI.md), not a new addressing protocol.
+The optional expansion plane reuses the [I2SPI v3 reference specification](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/blob/main/docs/I2SPI.md), not a new addressing protocol.
 
 The reference design uses:
 - one shared I2C address per chain;
@@ -40,7 +40,7 @@ Several chains sharing one I2C bus require distinct whitelisted addresses and di
 
 ## 4. Fan-hub endpoint and local feedback
 
-**One selected I2SPI channel maps to one fan-hub SPI target.** A hub can manage four local fans in V1; the hub's own ESP32-S3 runs the LEDC/PCNT/GPIO timestamp architecture already in this repository.
+**In the optional remote-module topology, one selected I2SPI channel maps to one SPI-capable fan-controller module.** That module's own MCU runs the local PWM/tach control for the fans attached to it. The ATtiny selector only gates chip select; it does not drive a fan.
 
 The selected fan-hub endpoint must:
 - implement an ESP32-S3 SPI-slave interface;
@@ -68,7 +68,7 @@ The protocol address ceiling is not the practical system ceiling. The reference 
 4. **Selector-node power:** the I2SPI 3.3 V VBUS powers low-current selector nodes, not fan hubs or fan motors. A 32 AWG flat chain has a constrained current/voltage-drop budget; specify cable gauge/length and selector-node population.
 5. **Fan power:** each hub has a separately designed fan supply, protection, copper, connectors and return path. Fan motor current must never flow through the I2SPI VBUS or its single GND conductor.
 
-The reference's flat 8P8C cable is T568B straight-through. It uses 3.3 V VBUS, GND, SCK, MOSI, MISO, CS_STROBE, SDA and SCL; no pin is available for fan power. The reference design requires 33–47 Ω source termination on SCK/MOSI/CS_STROBE, host-side I2C pull-ups and no hot-plug. The normative specification currently says I2SPI is proven in simulation and compilation, **not yet proven on physical hardware**. We must complete its staged hardware bring-up before treating the bus as production-ready.
+The optional fabric's flat 8P8C cable is T568B straight-through. It uses 3.3 V VBUS, GND, SCK, MOSI, MISO, CS_STROBE, SDA and SCL; no pin is available for fan power. The reference design requires 33–47 Ω source termination on SCK/MOSI/CS_STROBE, host-side I2C pull-ups and no hot-plug. The normative specification currently says I2SPI is proven in simulation and compilation, **not yet proven on physical hardware**. We must complete its staged hardware bring-up before treating the bus as production-ready.
 
 ## 6. Clock and mechanical phase synchronization
 

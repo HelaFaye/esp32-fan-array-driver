@@ -1,18 +1,18 @@
-# I2SPI integration for larger fan arrays
+# Optional I2SPI integration for remote fan-controller modules
 
-_Status: I2SPI v3 is the selected wired expansion path. This document adapts its selection plane to fan hubs; it does not claim that fan control over I2SPI is already implemented._
+_Status: optional architecture reference. The directly wired four-port fan hub does not need I2SPI or an ATtiny412 selector. This document applies only if remote SPI-capable fan-controller modules are chosen._
 
 ## 1. Architecture decision
 
-Use **I2SPI as the primary wired scale-out fabric** for larger fan arrays.
+Use I2SPI only if a shared selection/data fabric is useful for remote SPI-capable fan-controller modules. It is not a prerequisite for scaling the number of fans: each direct-wired hub can control its own local fan ports.
 
 - The Master Router ESP32-S3 is the I2SPI host: I2C master for selection, SPI master for fan-hub data.
-- Each four-port ESP32-S3 fan hub is one SPI peripheral target.
-- A separate I2SPI selector node gates that hub's active-low SPI chip-select.
-- The selected hub receives setpoint/profile requests and returns telemetry; its own Core 1 continues local 1 kHz control.
+- Each remote fan-controller module is one SPI peripheral target and contains its own local fan-control electronics.
+- If the selected remote module uses the I2SPI fabric, a separate selector node gates its active-low SPI chip-select.
+- The module receives bounded setpoint/profile requests and returns telemetry; its own local controller remains responsible for fan PWM, tach feedback and safety.
 - The Master Router ESP32-C5 remains the UI/network processor. ESP-NOW is an optional wireless alternative, not the default wired expansion path.
 
-The four-port V1 hub remains useful as a standalone controller. I2SPI is a scale-out layer added between the Master Router and multiple autonomous hubs.
+The four-port V1 hub is a standalone direct-wired controller. I2SPI is an optional transport layer between a Master Router and remote SPI-capable controller modules; the selector does not connect directly to a bare PWM fan.
 
 ## 2. What is reused unchanged from I2SPI v3
 
@@ -63,9 +63,9 @@ The fan-hub SPI protocol defines:
 
 The Master Router must never send direct 1 kHz PWM writes. It sends supervisory setpoints and reads telemetry at a rate established by bus-budget measurements. Each fan hub performs the 1 kHz local loop and buffers its own tach-edge data.
 
-### 4.1 Selected V1 response-readiness design
+### 4.1 Optional remote-module response-readiness design
 
-**Decision: retain one external I2SPI selector MCU per fan hub and add one local PCB-level `SPI_READY` signal. The fan-hub ESP32-S3 will not also act as the I2SPI I2C-slave selector in the first hardware revision.** This is a design decision; the selector firmware, S3 transport and physical signal still require implementation and validation.
+If remote SPI-capable fan-controller modules are selected, retain one external I2SPI selector MCU per remote SPI target and add a local PCB-level `SPI_READY` signal. This is optional expansion hardware, not part of the directly wired four-port V1 hub. The selector only gates the remote module's SPI chip-select and reports whether its SPI-slave transaction is queued; it does not control fan PWM or tach.
 
 This keeps the existing I2SPI v3 selection plane and its external hardware chip-select gate. It avoids putting selector-frame handling and chip-select state changes into the fan-hub's Core 0 I2C interrupt path. The shared RJ45 harness remains unchanged.
 
@@ -119,7 +119,7 @@ The normative I2SPI spec states that no physical hardware behavior has yet been 
 
 ## 7. QEMU and test strategy
 
-The existing [qemu_esp32 I2SPI model/qtests](https://github.com/HelaFaye/qemu_esp32/blob/master/patches/espressif-qemu/0030-icm45686-spi-and-i2spi-chain-SlimeVR-s-IMUs-on-I2SPI.patch) cover the selection plane: one-hot arming, identity, power state, strobe framing, software-CS fallback, malformed frames, missing/mis-flashed nodes and SPI sensor transactions.
+The existing [qemu_esp32 I2SPI model/qtests](https://github.com/HelaFaye/qemu_esp32/blob/master/patches/espressif-qemu/0030-icm45686-spi-and-i2spi-chain-SlimeVR-s-IMUs-on-I2SPI.patch) cover the optional selection plane: one-hot arming, identity, power state, strobe framing, software-CS fallback, malformed frames, missing/mis-flashed nodes and SPI sensor transactions. They are not needed for direct fan PWM/tach wiring.
 
 Extend that testbed with a generic fan-hub SPI endpoint model and qtests for:
 - discovering two or more four-port hubs over one chain;
@@ -134,10 +134,9 @@ The emulator's ICM-45686 model is not a fan-hub controller. QEMU selection succe
 
 ## 8. Hardware bring-up order
 
-1. Validate the original I2SPI host/selector node pair with a short cable and no fan hubs.
-2. Scope the I2C frames, 4 MHz SPI data and CS_STROBE-to-remote-CS propagation.
-3. Connect one unpowered fan-hub SPI target; validate identity and MISO high-impedance behavior while deselected.
-4. Add one powered four-port fan hub with its fan outputs still disabled; test versioned SPI request/response and telemetry.
-5. Add the second hub and prove one-hot selection, local control autonomy and host-loss lease behavior.
-6. Measure clock synchronization across both hubs; add the dedicated FAN_SYNC conductor if software timing cannot meet the phase budget.
-7. Only then scale to longer chains, additional selector nodes or multiple chains.
+1. Validate the direct-wired four-port hub independently; no ATtiny selector is involved.
+2. Only if remote SPI-controller modules are selected, validate one I2SPI host/selector pair with a short cable.
+3. Scope the optional I2C frames, SPI data and CS_STROBE-to-remote-CS propagation.
+4. Connect one unpowered remote SPI controller module; validate identity and MISO high-impedance behavior while deselected.
+5. Add one powered remote module and prove versioned request/response, local fan control autonomy and host-loss lease behavior.
+6. Add further modules only after measuring bus utilization, timing and power.

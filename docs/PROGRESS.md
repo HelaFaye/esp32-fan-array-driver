@@ -66,46 +66,45 @@ The prior MCPWM capture/PWM implementation is not used by the V1 application. It
 | Fan-hub SPI application protocol | V1 frame envelope and first implemented payload schemas documented | 64-byte frame, two-phase request/read turnaround, CRC-16/CCITT-FALSE, HELLO/GET_STATUS/SET_TARGETS/SET_LEASE/TIME_EXCHANGE layouts, capabilities and status rules; codec CI passed run #54 |
 | Portable fan-hub SPI endpoint dispatcher | Implemented; strict native CI passed run #57 | Bounded target validation, atomic four-channel update, finite lease, standalone fallback, duplicate response caching, conflict/stale sequence rejection and telemetry encoding; it returns effects, not direct controller calls |
 | ESP32-S3 SPI-slave transport | Not implemented; V1 one-slot queue/READY contract specified | No ESP-IDF SPI-slave queue/response buffer or Core 0 transport task; full QEMU queue/request-poll model remains open |
-| I2SPI selector/host | Selector firmware profile in draft PR #5; Router host not implemented | External ATtiny412 selector retained; `FAN_HUB_SELECTOR` repurposes PA3 for live READY; draft PR includes status bits 4/5 and AVR compile-matrix cases; Router capability check, SuperMini GPIO selection and physical validation remain open |
+| I2SPI selector/host | Optional remote-module expansion; not required for direct-wired V1 | Existing SlimeVR selection firmware is reusable; optional `FAN_HUB_SELECTOR` draft PR #5 adds READY status for a remote SPI endpoint. Router host and physical validation remain open |
 | Hub clock discipline / dedicated FAN_SYNC | Not implemented | CS_STROBE is SPI transaction framing, not a fan synchronization edge |
 | USB host command protocol, NVS curves and temperature sensors | Not implemented | Standalone curve/failover path remains future work |
 | Master Router S3+C5 and multi-hub fabric | Architecture only | Two-hub chain, S3↔C5 link, throughput and timing remain untested |
 | Ethernet / PoE | Deferred architecture | No Ethernet or PoE driver; I2SPI is the selected wired expansion path |
 
-## I2SPI architecture decision
+## Optional I2SPI expansion path
 
-I2SPI v3 is the **primary wired expansion path** for larger fan arrays. ESP-NOW is optional for installations where a wired harness is not practical.
+I2SPI is an **optional wired expansion fabric** for remote SPI-capable fan-controller modules. The baseline four-port hub connects its fans directly to the ESP32-S3 carrier and needs no ATtiny selector.
 
-- One selected SPI target represents one four-port fan hub, not one target per fan/PWM output.
-- The I2SPI selector plane uses I2C; SPI carries the selected hub's application frames. Selector frames and fan-hub application frames are separate protocols.
-- The V1 topology retains an external ATtiny412 selector node and its hardware CS gate. A fan-hub-specific selector build repurposes PA3 (generic-node sensor-power gate) as a local S3 READY input; identity status bit 4 reports transaction-ready and bit 5 advertises support. One local PCB trace is added; no I2SPI cable conductor is added. The exact SuperMini GPIO driving READY remains unassigned pending board identification and continuity checks.
-- The Master Router ESP32-S3 is the I2SPI I2C-master/SPI-host and supervisory timebase. The proposed ESP32-C5 handles 5 GHz Wi-Fi 6, UI and network services.
-- Each hub retains its local 1 kHz control and safety policy. Router commands are bounded and protected by finite leases; the hub must remain safe and autonomous if the router or bus disappears.
-- SPI traffic carries target/profile commands, leases, clock metadata and lower-rate telemetry. It does not carry raw tach transitions or per-millisecond PWM updates.
-- I2SPI `CS_STROBE` is transaction framing, not a global fan-sync edge. First evaluate timestamp exchange and scheduled apply; add a separate FAN_SYNC conductor only if measured timing uncertainty requires it.
-- Reference address-space ceilings are not practical throughput guarantees. Bus occupancy, selector timing, cable capacitance/signal integrity, node population, power and CPU headroom must be measured.
-- First scale-out acceptance target is two four-port hubs on one chain (eight fans), not a theoretical 64-channel configuration.
+- A selected SPI target represents a remote fan-controller module (which may manage several locally wired fans), not an individual bare PWM fan.
+- The I2SPI selector plane uses I2C; SPI carries the selected module's application frames. Selector frames and fan-control application frames are separate protocols.
+- The existing external ATtiny412 selector and hardware CS gate are reusable only if this remote-module fabric is chosen. The draft `FAN_HUB_SELECTOR` build repurposes PA3 as a local READY input; status bit 4 reports transaction-ready and bit 5 advertises support. The exact READY GPIO remains unassigned pending board identification and continuity checks.
+- If adopted, the Master Router ESP32-S3 is the I2SPI I2C-master/SPI-host and supervisory timebase; the proposed ESP32-C5 handles 5 GHz Wi-Fi 6, UI and network services.
+- Each remote module retains its local control and safety policy. Router commands are bounded and protected by finite leases; loss of the router or bus must not stop local fan control.
+- SPI traffic carries bounded target/profile commands, leases, clock metadata and lower-rate telemetry. It does not carry raw tach transitions or per-millisecond PWM updates.
+- I2SPI `CS_STROBE` is transaction framing, not a global fan-sync edge. A separate FAN_SYNC conductor is conditional on timing measurements.
+- Address-space ceilings are not practical throughput guarantees. Measure bus occupancy, cable behavior, power and CPU headroom before scaling.
 
 The fan-hub SPI application protocol draft is in `docs/FAN_HUB_SPI_PROTOCOL.md`; the I2SPI integration notes are in `docs/I2SPI_INTEGRATION.md`.
 
-## M6.5 response-readiness decision
+## Optional remote-module response-readiness work
 
-The selector-side firmware and emulator work has now moved from design-only to executable drafts:
+The optional selector-side firmware and emulator work has moved from design-only to executable drafts. It is not a dependency of the directly wired four-port V1 hub:
 
 - [SlimeVR-Tracker-ESP draft PR #5](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/pull/5) adds `FAN_HUB_SELECTOR`; commit `0f31b329` fixes the executable mode of the AVR compile check and the new protocol comment formatting. Its post-fix PR CI run #19 is pending/in progress as of this update.
 - [qemu_esp32 patch 0031](https://github.com/HelaFaye/qemu_esp32/commit/dcb8ace2f4d570879ee8cf1c91d59affb2797a5c) models fan-hub nodes as locally powered, exposes a per-node READY GPIO and samples status bits 4/5 in I2SPI identity. QEMU patch CI [#71](https://github.com/HelaFaye/qemu_esp32/actions/runs/46562859665) passed the build and all QTests.
 - The QEMU test drives READY directly. It does not yet model the ESP-IDF queue or the V1 64-byte request/response-poll endpoint.
 
 
-The V1 response-readiness topology is now specified (design decision; not yet implemented):
+The response-readiness topology is specified for a future remote SPI-controller module (design only; not required for direct-wired V1):
 
-- Keep the I2SPI v3 external ATtiny412 selector per fan hub and preserve the hardware equation `CS = CS_STROBE OR ARMED_N`. The integrated-S3 I2C-slave-selector candidate is not selected for the first hardware revision.
-- Add one local 3.3 V `SPI_READY` trace from the hub S3 to ATtiny412 PA3 (physical pin 7). PA3 is currently `PinSensorPower` in the generic sensor-node firmware; the fan-hub selector variant must remove that sensor-rail function and must not carry the generic pass-FET circuit.
+- If a remote SPI-module network is selected, keep the I2SPI v3 external ATtiny412 selector per remote SPI target and preserve `CS = CS_STROBE OR ARMED_N`. This is not a required component of a local four-port hub.
+- For that optional remote-module target, add one local 3.3 V `SPI_READY` trace from its S3 to ATtiny412 PA3 (physical pin 7). PA3 is normally `PinSensorPower`; the selector variant must remove that sensor-rail function and must not carry the generic pass-FET circuit.
 - Extend the four-byte I2SPI identity status for this fan-hub selector variant: bit 4 = `SPI_TRANSACTION_READY`; bit 5 = `SPI_READY_SUPPORTED`. The selector samples PA3 in its I2C read callback. Old/general selector nodes do not advertise the capability, and the Router must fail closed rather than assume a fixed delay.
 - READY is asserted only after one complete 64-byte SPI-slave transaction descriptor has been accepted by the ESP-IDF queue. It is lowered in the bounded completion path; the Core 0 transport task prepares and queues the next request or response descriptor, then asserts READY again. The Router serializes one outstanding request and checks the identity status before each transaction.
 - The S3 GPIO number, pull-down value and carrier trace are not assigned until the exact SuperMini board revision and exposed-pad continuity are confirmed. No hardware or SPI-transport validation is claimed.
 
-Required cross-repository follow-up: update the fan-hub selector variant in `SlimeVR-Tracker-ESP`, extend the `qemu_esp32` I2SPI model/qtests for the status bits and readiness transitions, then implement the ESP-IDF driver and verify the one-slot queue/ISR handoff.
+Optional cross-repository follow-up, only if remote SPI-controller modules are selected: finish the `SlimeVR-Tracker-ESP` selector variant, extend the `qemu_esp32` endpoint model/qtests, then implement the ESP-IDF SPI-slave adapter and verify the one-slot queue/ISR handoff.
 
 ## CI evidence and limits
 
@@ -123,14 +122,11 @@ No physical SuperMini/fan validation has been performed. Native software tests a
 
 ## Next implementation sequence
 
-1. **Finish and merge the fan-hub selector READY profile.** The ATtiny412 `FAN_HUB_SELECTOR` implementation is in [draft PR #5](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/pull/5); complete post-fix CI, preserve the script executable bit, then review/merge. Keep the actual S3 GPIO unassigned until the exact SuperMini revision and carrier continuity are verified.
-2. **Implement the ESP-IDF SPI-slave transport on Core 0.** Use a one-slot queued transaction, a bounded completion callback and a single owner task. Lower READY on completion; raise it only after the next complete request/response descriptor is queued. Keep all endpoint work off Core 1.
-3. **Connect the portable dispatcher to a Core 1 mailbox.** Publish complete latest target snapshots; Core 1 alone calls `fan_controller_set_target()`. Ensure lease expiry restores the local target through the same mailbox even with no SPI traffic.
-4. **Extend the fan-hub QEMU model beyond selector READY.** The selector status/GPIO test has passed in QEMU run #71. Add the ESP32-S3 one-slot SPI-slave queue and full request/poll endpoint model, then test matching responses, duplicate requests, malformed frames and lease expiry; the existing ICM45686 target remains only a selector/CS stand-in, not a fan endpoint.
-5. **Bring up the local four-port hardware path.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with four characterized identical fans.
-6. **Implement Master Router S3 I2SPI host and selector control.** Validate one selector node and one fan hub before adding more targets. Test one-hot MISO ownership, missing/malformed nodes, lease expiry and telemetry budgets.
-7. **Add standalone operation.** Implement NVS-backed local curves, temperature inputs and finite-lease expiry behavior before relying on router connectivity.
-8. **Integrate two hubs on one chain and then the S3+C5 router.** Measure transaction utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior.
-9. **Scale only from measurements.** Add FAN_SYNC if software time discipline cannot meet the measured phase budget. Test a second chain before approaching 64 channels.
+1. **Complete direct-wired four-port V1 hardware.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with characterized fans.
+2. **Complete standalone behavior.** Implement and validate local curves, temperature inputs, fault policy and finite-lease expiry behavior before depending on any remote authority.
+3. **Choose a scale-out topology from the actual fan wiring.** Prefer another direct-wired fan-control hub when that is simpler. Do not add an ATtiny selector merely because the fan count exceeds four.
+4. **Only if remote SPI-controller modules are selected:** finish [SlimeVR-Tracker-ESP draft PR #5](https://github.com/HelaFaye/SlimeVR-Tracker-ESP/pull/5), implement the ESP-IDF SPI-slave transport, connect the portable dispatcher through the bounded Core 1 mailbox, and extend QEMU with the complete request/poll endpoint and lease model.
+5. **If I2SPI is selected:** implement and validate the Master Router host, one-hot MISO ownership, READY capability checks, missing/malformed-node handling, lease expiry and measured telemetry budgets.
+6. **Scale from measurements.** Measure utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior before adding another chain or dedicated FAN_SYNC.
 
 The detailed milestone owners and exit criteria are maintained in `docs/DEVELOPMENT_PLAN.md`.
