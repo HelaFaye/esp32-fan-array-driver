@@ -132,6 +132,7 @@ The host-side measurement utility is `tools/fan_audio_capture.py`; its usage and
 
 - Use `spectrum` with the microphone WAV, the exact fan blade count and a synchronized `timestamp_s,rpm` tach log. It reports BPF/harmonic peak bins, frequency error and local prominence in dBFS.
 - Use `steps` with `timestamp_s,target_rpm,measured_rpm` to estimate 10–90% rise time, settling time and overshoot.
+- Use `modulation` with a synchronized piecewise-constant stimulus log to measure microphone peaks near the duty-modulation frequency; the tool checks the logged PWM carrier against the configured range (21–28 kHz by default) and excludes FFT windows crossing a setting change. It does not generate PWM or control a fan.
 - The WAV and logs are inputs only; the utility never controls a fan or modifies the captures.
 - dBFS/local FFT prominence is not calibrated SPL. Record microphone calibration and geometry separately.
 - Synthetic tests validate software behavior only. No actual fan data has been generated and no safe RPM envelope is inferred.
@@ -144,7 +145,9 @@ For every candidate fan model, record exact part number, blade count, tach PPR, 
 - BPF peak and harmonics versus RPM;
 - dominant motor/commutation tones and competing peaks;
 - loudness/tonal variation, resonance and usable note range;
-- behavior with the intended shroud/grille and with neighboring fans running.\n\nIf the fixed-carrier duty-modulation hypothesis is later tested, use a non-critical bench fan, retain the 25 kHz carrier, and log measured carrier, duty baseline/depth, modulation frequency, RPM, supply current and synchronized microphone audio. Do not use this experiment to establish a safe operating limit.
+- behavior with the intended shroud/grille and with neighboring fans running.
+
+If the fixed-carrier duty-modulation hypothesis is later tested, use a non-critical bench fan, retain the 25 kHz carrier, and log measured carrier, duty baseline/depth, modulation frequency, RPM, supply current and synchronized microphone audio. Do not use this experiment to establish a safe operating limit.
 
 Exit only when a measured mapping from requested note to safe RPM and observed acoustic peak exists for that fan.
 

@@ -93,7 +93,7 @@ The report measures the strongest microphone FFT bin around the logged stimulus 
 
 This provides a repeatable way to inspect a physical recording. It does **not** prove that the fan produces the tone because of the PWM stimulus, that the fan manufacturer permits rapid duty modulation, or that the fan remains safe and thermally adequate. Keep the carrier in the exact fan's documented range, use a non-critical bench fan, and retain independent current, tach and temperature monitoring. The analyzer does not infer calibrated SPL.
 
-## B. Tachometer step response
+## C. Tachometer step response
 
 The `steps` subcommand expects:
 

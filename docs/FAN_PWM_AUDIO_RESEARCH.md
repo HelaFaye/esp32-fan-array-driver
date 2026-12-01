@@ -94,7 +94,7 @@ The current ESP32-S3 V1 path uses one LEDC timer/channel per fan at a 25 kHz car
 
 No firmware carrier-frequency change is justified by the documentation reviewed here. Keep the fixed 25 kHz carrier and existing cooling-first arbitration. Do not add a selectable audible-frequency carrier to the normal fan profile.
 
-The current host tool `tools/fan_audio_capture.py` measures BPF/harmonics from microphone WAV plus RPM and summarizes RPM step response. It does not yet analyze duty-modulation stimulus sweeps. That extension should follow a defined capture schema and, ideally, the first physical bench recording.
+The host tool `tools/fan_audio_capture.py` now measures BPF/harmonics, RPM step response, and microphone peaks against a synchronized fixed-carrier duty-modulation stimulus log. Its `modulation` command checks the logged carrier against a configurable supported range and excludes FFT windows crossing a setting change. It does not generate PWM, control hardware, establish causality, or prove a fan safe for rapid duty changes.
 
 ## 7. Recommended work sequence
 
