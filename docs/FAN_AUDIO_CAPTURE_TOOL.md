@@ -9,7 +9,7 @@ _Status: host-side analysis utility implemented; no physical fan capture has bee
 1. A microphone WAV plus a synchronized RPM log, to measure blade-pass-frequency (BPF) peak location and local spectral prominence.
 2. A target/measured-RPM CSV, to estimate rise time, settling time, final error and overshoot after RPM setpoint changes.
 
-The tool is read-only with respect to source captures. It writes optional JSON reports, never sends commands to a fan, and has no ESP-IDF dependency.
+The tool is read-only with respect to source captures. It writes optional JSON reports, never sends commands to a fan, and has no ESP-IDF dependency. It currently analyzes BPF/harmonics and RPM step response; it does not analyze an electrical PWM-duty modulation sweep or validate an audio-frequency PWM input.
 
 ## A. Microphone spectrum
 
@@ -91,7 +91,7 @@ A segment that ends before the response settles is reported as unsettled, not as
 
 ## C. Capture procedure and provenance
 
-For each fan, create a unique capture ID and record exact manufacturer/model/revision, blade count, tach PPR, supply voltage, fan orientation, shroud/grille configuration, ambient conditions, microphone model/calibration, microphone position/distance/angle, preamp gain, sample rate/bit depth, and any audio processing. Preserve raw WAV and CSV bytes and record their SHA-256 hashes with the report.
+For each fan, create a unique capture ID and record exact manufacturer/model/revision, blade count, tach PPR, documented PWM carrier range, actual measured carrier frequency, commanded duty, supply voltage, fan orientation, shroud/grille configuration, ambient conditions, microphone model/calibration, microphone position/distance/angle, preamp gain, sample rate/bit depth, and any audio processing. For a separate fixed-carrier duty-modulation investigation, also record modulation frequency, waveform and depth. Preserve raw WAV and CSV bytes and record their SHA-256 hashes with the report.
 
 Recommended acquisition sequence:
 

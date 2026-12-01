@@ -1,6 +1,6 @@
 # Firmware development plan
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 ## Governing project direction
 
@@ -41,19 +41,19 @@ The firmware plan must distinguish three different kinds of evidence:
 
 ## Fan-acoustic audio synthesis contract
 
-Fan-based audio is an optional mode for the directly wired fan hub. The fans themselves are the acoustic sources; do not add a speaker/DAC as the primary output path. Use blade-pass frequency as the first measured pitch mechanism, with per-fan calibration:
+Fan-based audio is an optional mode for the directly wired fan hub. The fans themselves are the acoustic sources; do not add a speaker/DAC as the primary output path. BPF remains the currently modeled fan-native pitch mechanism. Electrical-drive acoustics may be investigated separately, but standard four-wire PWM is a speed-command interface, not a documented audio waveform input. See [FAN_PWM_AUDIO_RESEARCH.md](FAN_PWM_AUDIO_RESEARCH.md).
 \[
 f_{BPF}=B\times RPM/60,\quad RPM_{target}=60f_{note}/B
 \]
 The calculated mapping is only a starting model; actual acoustic spectra and usable note range must be measured on the selected fan and shroud.
 
-MIDI note events can be assigned to one fan per voice (four concurrent fundamentals on the four-port V1). Basic PCM WAV support means WAV-to-pitch/rhythm/envelope analysis and conversion into a reduced fan-score, not direct playback of audio samples. Keep the 25 kHz four-wire PWM control carrier; do not attempt to encode audio in that carrier.
+MIDI note events can be assigned to one fan per voice (four concurrent fundamentals on the four-port V1). Basic PCM WAV support means WAV-to-pitch/rhythm/envelope analysis and conversion into a reduced fan-score, not direct playback of audio samples. Keep the four-wire PWM carrier within the exact fan's documented range (V1 target: 25 kHz). Do not use an audible-frequency carrier or modulate the 12 V supply without explicit manufacturer approval. Fixed-carrier duty modulation at audio rates is an unvalidated experiment, not a supported feature.
 
 The existing Core 1 task remains the sole owner of fan outputs and RPM controller state. A Core 0/host scheduler publishes bounded target snapshots to a safety arbiter. Cooling, thermal limits, faults, tach-loss response and hardware protections always override audio. Note-off returns to a safe cooling setpoint, never an automatic fan stop. Fan inertia, loudness/pitch coupling and the continuous cooling noise floor are expected limitations.
 
 The first reference is the user-supplied 28.984 s `(gizmo-sings).wav`; its hash and first-pass dominant pitch events are recorded in [the fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md). The WAV is not stored in the repository. No physical note output has yet been demonstrated.
 
-Host-side capture tools are available in [FAN_AUDIO_CAPTURE_TOOL.md](FAN_AUDIO_CAPTURE_TOOL.md): they analyze a microphone WAV against synchronized tach RPM and estimate RPM step response from target/measured-RPM logs. These tools prepare the A1 measurement workflow but do not characterize a fan without real captures. Implementation still proceeds through physical fan acoustic/RPM characterization, a single-fan note proof, MIDI scheduling, then source-WAV-to-score analysis. See [fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md) for the melody contour, safety contract and exit criteria.
+Host-side capture tools are available in [FAN_AUDIO_CAPTURE_TOOL.md](FAN_AUDIO_CAPTURE_TOOL.md): they analyze a microphone WAV against synchronized tach RPM and estimate RPM step response from target/measured-RPM logs. These tools prepare the A1 measurement workflow but do not characterize a fan without real captures. The PWM interface evidence and candidate-specific restrictions are summarized in [FAN_PWM_AUDIO_RESEARCH.md](FAN_PWM_AUDIO_RESEARCH.md). Implementation still proceeds through physical fan acoustic/RPM characterization, a single-fan note proof, MIDI scheduling, then source-WAV-to-score analysis. See [fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md) for the melody contour, safety contract and exit criteria.
 
 ## V1 real-time controller contract
 
