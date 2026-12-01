@@ -12,8 +12,9 @@ _Last updated: 2026-11-30_
 - Latest firmware source change in this implementation pass: `96b5344d2fc8f645e33829d7cae779f32d60882f` (select USB Serial/JTAG console for the SuperMini/QEMU boot path).
 - I2SPI architecture adoption: `cbe34474e5bdf6b935218515e2798172dcc79ec9`.
 - Previous documentation alignment: `84f57f58afe8002d2021d9ec8f49066517a4977f`.
-- Latest verified branch head before this documentation refresh: `12cb94d333415c055e1fe4ca0516caaa08861e3b`.
-- Latest CI for that branch head: [46539803469](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46539803469) — **success**. Native timing/controller tests, ESP-IDF 5.5.6 ESP32-S3 build and qemu_esp32 boot smoke passed.
+- Latest fully green baseline before protocol implementation: `7894496ffe22f908d1f3870d6e664a3743266e6c`.
+- Baseline CI [46540801591](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46540801591) — **success**. Both native timing/controller tests and ESP-IDF 5.5.6 ESP32-S3 build plus qemu_esp32 boot smoke passed.
+- Fan-hub SPI V1 frame/codec implementation: `75e7cebdbb0e7b7ecda2c3753b5ca4b3ae8f7cf1` (CI triggered; result pending at the time of this documentation update).
 - Simulator reference: [MI50 fan-array digital twin](https://github.com/HelaFaye/mi50-duct_shroud-sim-/tree/wip/fan-array-digital-twin-architecture).
 
 The supplied system handoff remains the governing architecture. The overall project is simulator-first; this firmware branch is an explicitly requested downstream M6 hardware-integration substage. It does not supersede simulator airflow, frequency-domain acoustics, thermal modeling or browser work.
@@ -51,8 +52,8 @@ The prior MCPWM capture/PWM implementation is not used by the V1 application. It
 | USB Serial/JTAG application console | Integrated | QEMU boot smoke now captures the application log |
 | SuperMini GPIO carrier profile | Proposed only | GPIO4–7 PWM and GPIO8–11 tach; exact board revision and continuity not verified |
 | 12 V carrier, PD, buffers and per-port protection | Not implemented | Hardware/BOM/electrical review required |
-| Fan-hub SPI application protocol | Draft v0.1 only | Message semantics documented; byte-level frame and full-duplex response timing are not frozen |
-| Fan-hub SPI-slave endpoint | Not implemented | No Core 0 SPI-slave application endpoint or portable codec yet |
+| Fan-hub SPI application protocol | V1 frame envelope frozen; opcode-specific payload schemas remain to be frozen | 64-byte frame, two-phase request/read turnaround, CRC-16/CCITT-FALSE, opcodes/statuses and sequence rules documented; portable codec and golden-vector tests added |
+| Fan-hub SPI-slave endpoint | Not implemented | Portable codec exists; no Core 0 SPI-slave endpoint, response-buffer handoff or lease/sequence state machine yet |
 | I2SPI selector/host | Architecture adopted; not implemented | I2SPI v3 selection is documented; selector nodes, host/target drivers and one-hub test remain open |
 | Hub clock discipline / dedicated FAN_SYNC | Not implemented | CS_STROBE is SPI transaction framing, not a fan synchronization edge |
 | USB host command protocol, NVS curves and temperature sensors | Not implemented | Standalone curve/failover path remains future work |
@@ -77,11 +78,13 @@ The fan-hub SPI application protocol draft is in `docs/FAN_HUB_SPI_PROTOCOL.md`;
 
 ## CI evidence and limits
 
-CI run [46539803469](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46539803469) passed on branch head `12cb94d`:
+CI run [46540801591](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46540801591) passed on branch head `7894496` before the protocol-codec change:
 
 1. Native timing and controller tests passed.
 2. ESP-IDF 5.5.6 ESP32-S3 firmware build passed.
 3. qemu_esp32 boot smoke passed.
+
+The new protocol codec is compiled locally with `-std=c11 -Wall -Wextra -Werror -pedantic`; golden-vector round-trip, CRC, malformed-frame, reserved-field, payload-boundary and zero-poll tests pass. The CI workflow now includes the same strict native codec build; its first run for commit `75e7ceb` is pending.
 
 The QEMU log confirms `app_main()` ran, printed all four phase-plan entries, and reported `FAN_HUB_READY ... outputs=disabled`. The outputs-disabled gate is intentional. This smoke proves application startup and logging in the modeled environment; it does **not** validate LEDC waveform quality, PCNT behavior with real tach edges, electrical noise immunity, fan response, thermal protection, multi-hub transport or acoustic cancellation.
 
@@ -89,13 +92,12 @@ No physical SuperMini/fan validation has been performed. Native software tests a
 
 ## Next implementation sequence
 
-1. **Freeze the fan-hub SPI wire contract.** Resolve the full-duplex turnaround explicitly: define whether a transaction returns the prior frame's response or whether requests and responses use separate frames. Freeze field widths, byte order, versioning, CRC, sequence/idempotency rules, opcodes, bounds and error behavior.
-2. **Implement the portable protocol codec.** Add strict native tests and golden vectors for valid frames, malformed lengths, CRC errors, unsupported versions/opcodes, stale/repeated sequence numbers and bounded payload parsing.
-3. **Implement the hub SPI-slave endpoint on Core 0.** Keep command validation and application bounded; preserve the Core 1 real-time loop. Add endpoint tests and a fan-hub-specific QEMU model/qtests rather than treating the existing ICM45686 I2SPI model as a fan endpoint.
-4. **Bring up the local four-port hardware path.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with four characterized identical fans.
-5. **Implement Master Router S3 I2SPI host and selector control.** Validate one selector node and one fan hub before adding more targets. Test one-hot MISO ownership, missing/malformed nodes, lease expiry and telemetry budgets.
-6. **Add standalone operation.** Implement NVS-backed local curves, temperature inputs and finite-lease expiry behavior before relying on router connectivity.
-7. **Integrate two hubs on one chain and then the S3+C5 router.** Measure transaction utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior.
-8. **Scale only from measurements.** Add FAN_SYNC if software time discipline cannot meet the measured phase budget. Test a second chain before approaching 64 channels.
+1. **Complete opcode payload schemas and endpoint semantics.** The V1 envelope is frozen: fixed 64-byte frames, 12-byte header, up to 50 payload bytes, CRC-16/CCITT-FALSE, little-endian fields and explicit request-then-zero-poll response turnaround. The portable codec and native golden-vector tests are implemented; confirm their CI run.
+2. **Implement the hub SPI-slave endpoint on Core 0.** Keep command validation and application bounded; preserve the Core 1 real-time loop. Add endpoint tests and a fan-hub-specific QEMU model/qtests rather than treating the existing ICM45686 I2SPI model as a fan endpoint.
+3. **Bring up the local four-port hardware path.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with four characterized identical fans.
+4. **Implement Master Router S3 I2SPI host and selector control.** Validate one selector node and one fan hub before adding more targets. Test one-hot MISO ownership, missing/malformed nodes, lease expiry and telemetry budgets.
+5. **Add standalone operation.** Implement NVS-backed local curves, temperature inputs and finite-lease expiry behavior before relying on router connectivity.
+6. **Integrate two hubs on one chain and then the S3+C5 router.** Measure transaction utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior.
+7. **Scale only from measurements.** Add FAN_SYNC if software time discipline cannot meet the measured phase budget. Test a second chain before approaching 64 channels.
 
 The detailed milestone owners and exit criteria are maintained in `docs/DEVELOPMENT_PLAN.md`.

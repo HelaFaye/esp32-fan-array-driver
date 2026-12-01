@@ -29,7 +29,7 @@ The firmware plan must distinguish three different kinds of evidence:
 | M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed | RPM derivation, startup qualification, stagger/off, PI, anti-windup, phase wrap/direction, timeout/recovery and watchdog tests |
 | M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Source integrated; ESP-IDF build and outputs-disabled QEMU boot passed | Physical waveform/tach validation and measured controller tuning remain open |
 | M6.3 | Exact SuperMini + four-port carrier electrical profile | Proposed pin map only | Identify board revision; verify GPIO continuity, PWM/tach conditioning, fan rail, USB-C PD budget and per-port protection |
-| M6.4 | Fan-hub SPI application protocol and portable codec | Draft v0.1 documented; wire format and code not frozen/implemented | Define frame fields, CRC, sequence/idempotency, limits, opcode semantics and request/response turnaround; add codec and golden-vector tests |
+| M6.4 | Fan-hub SPI application protocol and portable codec | V1 frame contract frozen; portable codec and native golden-vector tests implemented; CI pending | Validate CI; then freeze opcode-specific payload schemas and add endpoint-level sequence/idempotency tests |
 | M6.5 | Fan-hub SPI-slave endpoint on Core 0 | Not implemented | ESP-IDF endpoint, bounded parsing, pipelined or explicit two-phase response behavior, leases and native/QEMU protocol tests |
 | M6.6 | I2SPI selector nodes and Master Router S3 host | Architecture adopted; not implemented | I2C selector frames, one-hot target selection, SPI host driver, discovery/identity and one-hub transaction tests |
 | M6.7 | Hub clock discipline and optional dedicated FAN_SYNC | Not started | Timestamp exchange, offset/uncertainty bounds and future-apply scheduling; add a separate sync conductor only if measured software timing is insufficient |
@@ -62,7 +62,7 @@ The protocol's theoretical node/channel address count is not a throughput guaran
 
 ## CI and verification gates
 
-- Strict native C11 timing, controller and protocol-codec tests with warnings as errors.
+- Strict native C11 timing, controller and fan-hub protocol-codec tests with warnings as errors.
 - ESP-IDF 5.5.6 ESP32-S3 build.
 - qemu_esp32 boot smoke with outputs disabled. The current QEMU S3 model does not certify LEDC waveform behavior or real electrical tach input.
 - Add fan-hub SPI endpoint and I2SPI selection/transaction models and qtests before treating emulator coverage as transport verification.
@@ -71,4 +71,4 @@ The protocol's theoretical node/channel address count is not a throughput guaran
 
 ## Deferred work
 
-Physical carrier and fan characterization, fan-hub SPI codec/endpoint, I2SPI host/selector firmware, generic fan-hub QEMU endpoint, clock discipline/FAN_SYNC, Master Router C5+S3, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, optional ESP-NOW, Ethernet/PoE, independent hardware fault cutoff, acoustic measurements and 8-port/64-fan scaling remain open. The V1 source/build/boot gate does not close any of those hardware or multi-hub gates.
+Physical carrier and fan characterization, fan-hub SPI endpoint and opcode payload schemas, I2SPI host/selector firmware, generic fan-hub QEMU endpoint, clock discipline/FAN_SYNC, Master Router C5+S3, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, optional ESP-NOW, Ethernet/PoE, independent hardware fault cutoff, acoustic measurements and 8-port/64-fan scaling remain open. The V1 source/build/boot gate does not close any of those hardware or multi-hub gates.
