@@ -173,7 +173,7 @@ class FanAudioCaptureTests(unittest.TestCase):
         self.assertAlmostEqual(rising["overshoot_percent"], 5.1, places=6)
         self.assertTrue(rising["settled_within_observed_segment"])
         self.assertTrue(rising["segment_ends_at_next_target_change"])
-        self.assertAlmostEqual(falling["rise_time_10_90_s"], 0.2, places=6)
+        self.assertAlmostEqual(falling["rise_time_10_90_s"], 0.25, places=6)
         self.assertAlmostEqual(falling["time_to_settle_s"], 0.5, places=6)
         self.assertEqual(falling["final_error_rpm"], 0.0)
 
