@@ -36,7 +36,8 @@ The firmware plan must distinguish three different kinds of evidence:
 | M6.8 | Standalone host, curves and temperature inputs | Not started | USB host protocol, NVS curves, TMP102/NTC acquisition and local behavior after finite I2SPI lease expiry |
 | M6.9 | Optional Master Router S3+C5 and multi-hub integration | Not started | Validate S3↔C5 link and the selected inter-hub transport. Use a two-hub I2SPI chain only if remote SPI-module expansion is chosen |
 | M6.10 | Cross-hub acoustic phase and array scaling | Not started | Measure phase error and acoustic result; demonstrate two-chain behavior before any expansion toward 64 channels |
-| M6.11 | Optional fan-acoustic audio synthesis (MIDI and WAV-to-score) | Proposed; reference WAV analyzed, no playback implementation | Characterize fan BPF/safe RPM/step response; prove one note physically; implement safety-arbitrated MIDI voices; convert supported PCM WAV to fan-score events |\n| M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or compliant Ethernet PD, isolated power and separate fan-power distribution |
+| M6.11 | Optional fan-acoustic audio synthesis (MIDI and WAV-to-score) | Proposed; reference WAV analyzed, no playback implementation | Characterize fan BPF/safe RPM/step response; prove one note physically; implement safety-arbitrated MIDI voices; convert supported PCM WAV to fan-score events |
+| M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or compliant Ethernet PD, isolated power and separate fan-power distribution |
 
 ## Fan-acoustic audio synthesis contract
 
