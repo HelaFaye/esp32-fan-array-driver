@@ -433,6 +433,20 @@ static void invalid_configuration(void)
         fan_hub_spi_endpoint_init(&endpoint, &config) ==
             FAN_HUB_SPI_ENDPOINT_ERR_CONFIG,
         "channel count bounded");
+    config = make_config();
+    config.capabilities |= FAN_HUB_SPI_CAP_SET_PROFILE;
+    CHECK(
+        fan_hub_spi_endpoint_init(&endpoint, &config) ==
+            FAN_HUB_SPI_ENDPOINT_ERR_CONFIG,
+        "unimplemented profile capability cannot be advertised");
+    config = make_config();
+    config.minimum_target_rpm[2] = 0u;
+    config.maximum_target_rpm[2] = 0u;
+    config.standalone_target_rpm[2] = 0u;
+    CHECK(
+        fan_hub_spi_endpoint_init(&endpoint, &config) ==
+            FAN_HUB_SPI_ENDPOINT_ERR_CONFIG,
+        "target capability requires characterized bounds on every channel");
 }
 
 int main(void)

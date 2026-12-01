@@ -345,7 +345,8 @@ int fan_hub_spi_endpoint_init(
         return FAN_HUB_SPI_ENDPOINT_ERR_ARGUMENT;
     }
     if (config->channel_count == 0u ||
-        config->channel_count > FAN_HUB_SPI_CHANNELS) {
+        config->channel_count > FAN_HUB_SPI_CHANNELS ||
+        (config->capabilities & ~FAN_HUB_SPI_CAP_IMPLEMENTED_MASK) != 0u) {
         return FAN_HUB_SPI_ENDPOINT_ERR_CONFIG;
     }
     if ((config->minimum_lease_ms == 0u) != (config->maximum_lease_ms == 0u) ||
@@ -372,7 +373,9 @@ int fan_hub_spi_endpoint_init(
             (maximum != 0u && minimum > maximum) ||
             (maximum == 0u && standalone != 0u) ||
             (standalone != 0u &&
-             (standalone < minimum || standalone > maximum))) {
+             (standalone < minimum || standalone > maximum)) ||
+            ((config->capabilities & FAN_HUB_SPI_CAP_SET_TARGETS) != 0u &&
+             (minimum == 0u || maximum == 0u))) {
             return FAN_HUB_SPI_ENDPOINT_ERR_CONFIG;
         }
     }

@@ -52,16 +52,42 @@ Those are addressing ceilings only, not validated fan-array capacities. Practica
 
 I2SPI v3 does not define fan PWM registers, RPM targets, tach telemetry, command leases or timed commits. Those belong to the separate [fan-hub SPI application protocol](FAN_HUB_SPI_PROTOCOL.md).
 
-The fan-hub SPI protocol must define:
-- protocol identity, version, hub ID and capabilities;
-- bounded target-RPM, phase-offset and operating-profile commands;
+The fan-hub SPI protocol defines:
+- protocol identity, version, hub ID and capability flags;
+- bounded per-channel RPM targets (the first endpoint does not accept remote phase offsets or profiles);
 - request sequence, acknowledgement/status and CRC;
-- telemetry for each fan: measured RPM/validity, commanded duty, applied duty where measurable, controller state and faults;
+- telemetry for each fan: measured RPM/validity, commanded duty, controller state and faults;
 - temperature/current fields only where a real sensor exists;
 - finite command leases and safe stale/duplicate-command behavior; and
 - scheduled apply times only after clock offset/uncertainty are known.
 
 The Master Router must never send direct 1 kHz PWM writes. It sends supervisory setpoints and reads telemetry at a rate established by bus-budget measurements. Each fan hub performs the 1 kHz local loop and buffers its own tach-edge data.
+
+### 4.1 SPI-slave response readiness is an open integration decision
+
+The 64-byte application frame and separate zero-filled response poll are defined, but they do
+not by themselves guarantee that an ESP32-S3 SPI slave has a response queued before the
+router starts the poll transaction. The ESP-IDF SPI-slave driver is queue-based; the host
+must follow a readiness contract rather than assume that a just-finished request has already
+been processed.
+
+The standard I2SPI cable uses all eight conductors (3V3, GND, SCK, MOSI, MISO, CS_STROBE,
+CHAIN_SDA and CHAIN_SCL). **Do not add or assume a dedicated READY conductor** without
+revising the harness specification.
+
+Candidate to evaluate first: let the fan-hub ESP32-S3 also implement its I2SPI v3 I2C-slave
+node role. It can then expose its application-response-ready state through the existing
+IDENTIFY/status read, potentially using a newly specified status bit. This would avoid a new
+cable conductor and may remove the separate selector MCU, while retaining an external
+combinational CS gate for deterministic CS_STROBE timing. This is a candidate only: the I2SPI
+status extension, node addressing, ESP-IDF I2C-slave ISR constraints, GPIO budget and
+simultaneous I2C/SPI operation must be reviewed and tested before adoption.
+
+Alternative: keep the separate selector MCU and add a local PCB-level READY link from the
+fan-hub S3 to the selector, which then needs a specified way to report readiness to the
+router. A revised cable with a dedicated READY signal is a last resort, not an implicit
+change to I2SPI v3. Fixed-delay polling without a bounded/verified worst-case response time
+is not an acceptable substitute for readiness.
 
 ## 5. Timing and synchronization
 

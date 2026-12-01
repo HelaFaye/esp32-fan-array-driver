@@ -29,8 +29,8 @@ The firmware plan must distinguish three different kinds of evidence:
 | M6.1 | Portable per-fan speed/phase controller | Implemented; native CI passed | RPM derivation, startup qualification, stagger/off, PI, anti-windup, phase wrap/direction, timeout/recovery and watchdog tests |
 | M6.2 | Four-port V1 LEDC + PCNT + GPIO timestamp path | Source integrated; ESP-IDF build and outputs-disabled QEMU boot passed | Physical waveform/tach validation and measured controller tuning remain open |
 | M6.3 | Exact SuperMini + four-port carrier electrical profile | Proposed pin map only | Identify board revision; verify GPIO continuity, PWM/tach conditioning, fan rail, USB-C PD budget and per-port protection |
-| M6.4 | Fan-hub SPI application protocol and portable codec | V1 frame contract frozen; portable codec and native golden-vector tests implemented; CI pending | Validate CI; then freeze opcode-specific payload schemas and add endpoint-level sequence/idempotency tests |
-| M6.5 | Fan-hub SPI-slave endpoint on Core 0 | Not implemented | ESP-IDF endpoint, bounded parsing, pipelined or explicit two-phase response behavior, leases and native/QEMU protocol tests |
+| M6.4 | Fan-hub SPI application protocol and portable codec | Complete; V1 frame/codec passed full CI run #54 | Fixed 64-byte frame, CRC, request/poll turnaround and opcode/status allocation frozen |
+| M6.5 | Fan-hub endpoint command/lease engine and Core 0 SPI transport | Portable dispatcher + strict native tests implemented; ESP-IDF SPI-slave transport pending | Freeze payload schemas; add ESP-IDF SPI-slave queue/response handoff, sequence cache, finite lease integration, readiness contract and fan-hub QEMU tests |
 | M6.6 | I2SPI selector nodes and Master Router S3 host | Architecture adopted; not implemented | I2C selector frames, one-hot target selection, SPI host driver, discovery/identity and one-hub transaction tests |
 | M6.7 | Hub clock discipline and optional dedicated FAN_SYNC | Not started | Timestamp exchange, offset/uncertainty bounds and future-apply scheduling; add a separate sync conductor only if measured software timing is insufficient |
 | M6.8 | Standalone host, curves and temperature inputs | Not started | USB host protocol, NVS curves, TMP102/NTC acquisition and local behavior after finite I2SPI lease expiry |
@@ -40,7 +40,7 @@ The firmware plan must distinguish three different kinds of evidence:
 
 ## V1 real-time controller contract
 
-- **Core 0:** reserved for the fan-hub SPI-slave application protocol, I2SPI lease/clock handling, USB host commands, local curves and temperature polling. Optional ESP-NOW is a secondary transport.
+- **Core 0:** owns the fan-hub SPI-slave transport, portable request dispatcher, I2SPI lease/clock handling, USB host commands, local curves and temperature polling. It publishes complete target snapshots to Core 1 through a bounded FreeRTOS mailbox; it must never mutate Core 1 controller objects directly. Optional ESP-NOW is a secondary transport.
 - **Core 1:** LEDC, PCNT/tach timestamp queue and speed/phase control task, nominal 1 kHz.
 - One LEDC low-speed timer/channel per fan at 25 kHz and 10-bit resolution.
 - One PCNT unit per fan counting falling tach edges; 1,000 ns default hardware glitch filter plus 2,000 µs default timestamp-ISR minimum-edge guard (configurable).
@@ -54,7 +54,7 @@ The firmware plan must distinguish three different kinds of evidence:
 
 I2SPI v3 is the primary wired expansion path. The selector plane uses I2C; the selected target communicates over the shared SPI data bus. The reference selector design uses one selector node per target/hub and gates that hub's active-low SPI chip-select. The fan-hub application protocol is a separate layer from the I2SPI selection frame.
 
-The Master Router S3 hosts I2C selection and SPI data and provides the supervisory timebase. The C5 handles network/UI work. Each hub continues its local control loop without the router. Commands must be bounded, sequenced and protected by finite leases; stale or lost router traffic must not leave an unbounded remote setpoint active.
+The Master Router S3 hosts I2C selection and SPI data and provides the supervisory timebase. The C5 handles network/UI work. SPI-slave transaction readiness must be solved without assuming an unallocated cable conductor; see the integration note in docs/I2SPI_INTEGRATION.md. Each hub continues its local control loop without the router. Commands must be bounded, sequenced and protected by finite leases; stale or lost router traffic must not leave an unbounded remote setpoint active.
 
 I2SPI `CS_STROBE` frames SPI chip-select transactions; it is **not** a global fan synchronization edge. Precision cross-hub phase alignment must first be evaluated using timestamp exchange and scheduled application. If the measured uncertainty is too large, add a dedicated FAN_SYNC conductor or a reviewed harness revision; do not repurpose CS_STROBE. The standard eight-conductor I2SPI cable already allocates its conductors to power/ground, SPI, CS_STROBE and I2C.
 
@@ -62,7 +62,7 @@ The protocol's theoretical node/channel address count is not a throughput guaran
 
 ## CI and verification gates
 
-- Strict native C11 timing, controller and fan-hub protocol-codec tests with warnings as errors.
+- Strict native C11 timing, controller, fan-hub protocol codec and portable endpoint-dispatch tests with warnings as errors.
 - ESP-IDF 5.5.6 ESP32-S3 build.
 - qemu_esp32 boot smoke with outputs disabled. The current QEMU S3 model does not certify LEDC waveform behavior or real electrical tach input.
 - Add fan-hub SPI endpoint and I2SPI selection/transaction models and qtests before treating emulator coverage as transport verification.
@@ -71,4 +71,4 @@ The protocol's theoretical node/channel address count is not a throughput guaran
 
 ## Deferred work
 
-Physical carrier and fan characterization, fan-hub SPI endpoint and opcode payload schemas, I2SPI host/selector firmware, generic fan-hub QEMU endpoint, clock discipline/FAN_SYNC, Master Router C5+S3, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, optional ESP-NOW, Ethernet/PoE, independent hardware fault cutoff, acoustic measurements and 8-port/64-fan scaling remain open. The V1 source/build/boot gate does not close any of those hardware or multi-hub gates.
+Physical carrier and fan characterization, ESP-IDF fan-hub SPI-slave adapter, I2SPI readiness integration, I2SPI host/selector firmware, generic fan-hub QEMU endpoint, clock discipline/FAN_SYNC, Master Router C5+S3, USB command protocol, NVS curves, TMP102/NTC acquisition, standalone thermal curve, optional ESP-NOW, Ethernet/PoE, independent hardware fault cutoff, acoustic measurements and 8-port/64-fan scaling remain open. The V1 source/build/boot gate does not close any of those hardware or multi-hub gates.
