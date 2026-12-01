@@ -35,6 +35,15 @@ int fan_hub_spi_decode(const uint8_t wire[FAN_HUB_SPI_FRAME_SIZE],fan_hub_spi_fr
  memset(f->payload,0,sizeof(f->payload));if(n!=0u)memcpy(f->payload,&wire[FAN_HUB_SPI_HEADER_SIZE],n);
  return FAN_HUB_SPI_OK;
 }
-int fan_hub_spi_is_poll(const uint8_t wire[FAN_HUB_SPI_FRAME_SIZE]){
- if(wire==NULL)return 0;for(size_t i=0u;i<FAN_HUB_SPI_FRAME_SIZE;++i)if(wire[i]!=0u)return 0;return 1;
+int fan_hub_spi_is_poll(const uint8_t wire[FAN_HUB_SPI_FRAME_SIZE])
+{
+    if (wire == NULL) {
+        return 0;
+    }
+    for (size_t i = 0u; i < FAN_HUB_SPI_FRAME_SIZE; ++i) {
+        if (wire[i] != 0u) {
+            return 0;
+        }
+    }
+    return 1;
 }
