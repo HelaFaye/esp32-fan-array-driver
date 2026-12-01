@@ -23,15 +23,22 @@ jobs:
             components/fan_controller/fan_controller.c tests/test_fan_controller.c \
             -o "$RUNNER_TEMP/fan-controller-test"
           "$RUNNER_TEMP/fan-controller-test"
-      - name: Compile strict native fan-hub SPI codec and endpoint tests
+      - name: Compile strict native fan-hub SPI codec tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -Icomponents/fan_hub_spi/include \
+            components/fan_hub_spi/fan_hub_spi.c tests/test_fan_hub_spi.c \
+            -o "$RUNNER_TEMP/fan-hub-spi-codec-test"
+          "$RUNNER_TEMP/fan-hub-spi-codec-test"
+      - name: Compile strict native fan-hub SPI endpoint tests
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic \
             -Icomponents/fan_hub_spi/include \
             components/fan_hub_spi/fan_hub_spi.c \
             components/fan_hub_spi/fan_hub_spi_endpoint.c \
-            tests/test_fan_hub_spi.c tests/test_fan_hub_spi_endpoint.c \
-            -o "$RUNNER_TEMP/fan-hub-spi-test"
-          "$RUNNER_TEMP/fan-hub-spi-test"
+            tests/test_fan_hub_spi_endpoint.c \
+            -o "$RUNNER_TEMP/fan-hub-spi-endpoint-test"
+          "$RUNNER_TEMP/fan-hub-spi-endpoint-test"
   firmware-qemu:
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.6
