@@ -36,7 +36,7 @@ The firmware plan must distinguish three different kinds of evidence:
 | M6.8 | Standalone host, curves and temperature inputs | Not started | USB host protocol, NVS curves, TMP102/NTC acquisition and local behavior after finite I2SPI lease expiry |
 | M6.9 | Optional Master Router S3+C5 and multi-hub integration | Not started | Validate S3↔C5 link and the selected inter-hub transport. Use a two-hub I2SPI chain only if remote SPI-module expansion is chosen |
 | M6.10 | Cross-hub acoustic phase and array scaling | Not started | Measure phase error and acoustic result; demonstrate two-chain behavior before any expansion toward 64 channels |
-| M6.11 | Optional fan-acoustic audio synthesis (MIDI and WAV-to-score) | Proposed; reference WAV analyzed, no playback implementation | Characterize fan BPF/safe RPM/step response; prove one note physically; implement safety-arbitrated MIDI voices; convert supported PCM WAV to fan-score events |
+| M6.11 | Optional fan-acoustic audio synthesis (MIDI and WAV-to-score) | Host-side capture-spectrum and RPM-step analysis tooling implemented; physical characterization and playback remain open | Characterize fan BPF/safe RPM/step response; prove one note physically; implement safety-arbitrated MIDI voices; convert supported PCM WAV to fan-score events |
 | M6.X | ESP-NOW alternate transport and PoE/Ethernet carrier | Optional architecture only | Authenticated wireless fallback; or compliant Ethernet PD, isolated power and separate fan-power distribution |
 
 ## Fan-acoustic audio synthesis contract
@@ -53,7 +53,7 @@ The existing Core 1 task remains the sole owner of fan outputs and RPM controlle
 
 The first reference is the user-supplied 28.984 s `(gizmo-sings).wav`; its hash and first-pass dominant pitch events are recorded in [the fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md). The WAV is not stored in the repository. No physical note output has yet been demonstrated.
 
-Implementation begins with physical fan acoustic/RPM characterization, followed by a single-fan note proof, MIDI scheduling, then WAV-to-score analysis. See [fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md) for analysis parameters, the approximate note timeline, test requirements and next-engineer instructions.
+Host-side capture tools are available in [FAN_AUDIO_CAPTURE_TOOL.md](FAN_AUDIO_CAPTURE_TOOL.md): they analyze a microphone WAV against synchronized tach RPM and estimate RPM step response from target/measured-RPM logs. These tools prepare the A1 measurement workflow but do not characterize a fan without real captures. Implementation still proceeds through physical fan acoustic/RPM characterization, a single-fan note proof, MIDI scheduling, then source-WAV-to-score analysis. See [fan audio synthesis handoff](FAN_AUDIO_SYNTHESIS_HANDOFF.md) for the melody contour, safety contract and exit criteria.
 
 ## V1 real-time controller contract
 

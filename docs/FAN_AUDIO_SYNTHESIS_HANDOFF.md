@@ -126,6 +126,16 @@ Firmware A1/A2 still require actual fan characterization and a physical note pro
 - First-pass dominant pitch contour extracted.
 - Remaining: human/spectrogram review of note boundaries, identify any simultaneous components, and preserve a reproducible host-side analysis script plus machine-readable score. No fan has yet reproduced a note.
 
+### Host-side capture analysis available
+
+The host-side measurement utility is `tools/fan_audio_capture.py`; its usage and CSV schemas are documented in [FAN_AUDIO_CAPTURE_TOOL.md](FAN_AUDIO_CAPTURE_TOOL.md).
+
+- Use `spectrum` with the microphone WAV, the exact fan blade count and a synchronized `timestamp_s,rpm` tach log. It reports BPF/harmonic peak bins, frequency error and local prominence in dBFS.
+- Use `steps` with `timestamp_s,target_rpm,measured_rpm` to estimate 10–90% rise time, settling time and overshoot.
+- The WAV and logs are inputs only; the utility never controls a fan or modifies the captures.
+- dBFS/local FFT prominence is not calibrated SPL. Record microphone calibration and geometry separately.
+- Synthetic tests validate software behavior only. No actual fan data has been generated and no safe RPM envelope is inferred.
+
 ### A1 — Characterize one real fan
 
 For every candidate fan model, record exact part number, blade count, tach PPR, PWM electrical requirements and validated RPM range. Sweep RPM only inside the safe range and capture:
@@ -179,7 +189,7 @@ Physical tests: oscilloscope/logic analyzer for 25 kHz fan PWM and tach electric
 
 **Status:** requirements and one reference clip analyzed; no firmware, audio parser, score format, acoustic model or physical playback implementation exists yet. The existing RPM controller is reusable, but audio requests must go through a new arbiter and may not write hardware directly.
 
-Next engineer should begin at A1, not start by writing a WAV player. First identify the actual fan model(s) and measure blade-pass prominence, safe RPM range and RPM step response. Use the supplied pitch contour as a test vector, verify the fan can produce even one stable note, then add the MIDI scheduler. Keep the original WAV outside the repository; use its SHA-256 above to identify the reference during local testing.
+Next engineer should begin at A1, not start by writing a WAV player. The host capture utility is now available to analyze microphone WAV plus synchronized tach RPM and to summarize target/measured-RPM step logs. First identify the actual fan model(s), blade count, tach PPR and independently validated safe RPM range; then collect captures and use the utility to measure BPF prominence and RPM step response. Use the supplied pitch contour as a test vector, verify the fan can produce even one stable note, then add the MIDI scheduler. Keep the original WAV outside the repository; use its SHA-256 above to identify the reference during local testing.
 
 Relevant existing design:
 - `docs/ARCHITECTURE.md` — real-time control partition, PWM/acoustic modes and safety priority.
