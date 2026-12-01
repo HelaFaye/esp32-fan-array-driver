@@ -17,7 +17,9 @@ _Last updated: 2026-11-30_
 - Fan-hub SPI V1 frame/codec implementation: `75e7cebdbb0e7b7ecda2c3753b5ca4b3ae8f7cf1`; full codec/native + ESP-IDF/QEMU CI passed in run [#54](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46551273021).
 - Latest endpoint-dispatch work: `12892afb6389c5c38b5d40cc1a86d1592c9f12c2`; strict unused-helper correction `973b0d07a8c9b7dcb26e5ea546816c3f01ba7544`; CI job separation `d49019c429d66adb84770c505f7ce36e0194647b`; capability-advertisement hardening and payload/readiness documentation `a5061814dee504121fdfdf2ae0b3f17116cea691`; plan/progress alignment `778a2316c46b06bc4d04d27d85c1628da9431158`.
 - CI run [#57](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46552746101) — **success**: native timing, RPM-controller, codec and portable endpoint suites passed; pinned qemu_esp32 built, ESP32-S3 firmware compiled, and the existing outputs-disabled firmware boot smoke passed.
-- CI run [#58](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46553086779) on `a5061814`: the same four native suites passed, including new tests that reject unimplemented advertised capabilities and uncharacterized target ranges. Its ESP-IDF/QEMU job remained in progress.
+- CI run [#58](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46553086779) on `a5061814` — **success**: native suites and ESP-IDF/QEMU firmware build plus boot smoke passed.
+- CI run [#59](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46553273534) on `778a2316` — **success**: native suites and ESP-IDF/QEMU firmware build plus boot smoke passed.
+- CI run [#60](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46553398963) on `8b28c3c9` — **success**: both native and firmware/QEMU jobs passed; strict endpoint tests, ESP-IDF 5.5.6 build and outputs-disabled QEMU boot smoke completed.
 - Simulator reference: [MI50 fan-array digital twin](https://github.com/HelaFaye/mi50-duct_shroud-sim-/tree/wip/fan-array-digital-twin-architecture).
 
 The supplied system handoff remains the governing architecture. The overall project is simulator-first; this firmware branch is an explicitly requested downstream M6 hardware-integration substage. It does not supersede simulator airflow, frequency-domain acoustics, thermal modeling or browser work.
@@ -57,8 +59,8 @@ The prior MCPWM capture/PWM implementation is not used by the V1 application. It
 | 12 V carrier, PD, buffers and per-port protection | Not implemented | Hardware/BOM/electrical review required |
 | Fan-hub SPI application protocol | V1 frame envelope and first implemented payload schemas documented | 64-byte frame, two-phase request/read turnaround, CRC-16/CCITT-FALSE, HELLO/GET_STATUS/SET_TARGETS/SET_LEASE/TIME_EXCHANGE layouts, capabilities and status rules; codec CI passed run #54 |
 | Portable fan-hub SPI endpoint dispatcher | Implemented; strict native CI passed run #57 | Bounded target validation, atomic four-channel update, finite lease, standalone fallback, duplicate response caching, conflict/stale sequence rejection and telemetry encoding; it returns effects, not direct controller calls |
-| ESP32-S3 SPI-slave transport | Not implemented | No ESP-IDF SPI-slave queue/response buffer or Core 0 transport task; readiness/handshake design still open |
-| I2SPI selector/host | Architecture adopted; not implemented | I2SPI v3 selection is documented; selector nodes, host/target drivers and one-hub test remain open |
+| ESP32-S3 SPI-slave transport | Not implemented; V1 queue-readiness contract specified | No ESP-IDF SPI-slave queue/response buffer or Core 0 transport task; implementation and QEMU timing tests remain open |
+| I2SPI selector/host | Architecture adopted; fan-hub READY extension specified, not implemented | External ATtiny412 selector retained; PA3 is reserved for local READY input in a fan-hub-specific build; selector firmware, Router host and one-hub test remain open |
 | Hub clock discipline / dedicated FAN_SYNC | Not implemented | CS_STROBE is SPI transaction framing, not a fan synchronization edge |
 | USB host command protocol, NVS curves and temperature sensors | Not implemented | Standalone curve/failover path remains future work |
 | Master Router S3+C5 and multi-hub fabric | Architecture only | Two-hub chain, S3↔C5 link, throughput and timing remain untested |
@@ -70,7 +72,7 @@ I2SPI v3 is the **primary wired expansion path** for larger fan arrays. ESP-NOW 
 
 - One selected SPI target represents one four-port fan hub, not one target per fan/PWM output.
 - The I2SPI selector plane uses I2C; SPI carries the selected hub's application frames. Selector frames and fan-hub application frames are separate protocols.
-- The reference topology uses an external selector node to gate each hub's active-low SPI chip-select. An integrated ESP32-S3 I2C-slave/I2SPI-node implementation is now a candidate, not yet selected; it could expose response-ready state without adding a cable conductor, subject to GPIO and I2C/SPI concurrency review.
+- The V1 topology retains an external ATtiny412 selector node and its hardware CS gate. A fan-hub-specific selector build repurposes PA3 (generic-node sensor-power gate) as a local S3 READY input; identity status bit 4 reports transaction-ready and bit 5 advertises support. One local PCB trace is added; no I2SPI cable conductor is added. The exact SuperMini GPIO driving READY remains unassigned pending board identification and continuity checks.
 - The Master Router ESP32-S3 is the I2SPI I2C-master/SPI-host and supervisory timebase. The proposed ESP32-C5 handles 5 GHz Wi-Fi 6, UI and network services.
 - Each hub retains its local 1 kHz control and safety policy. Router commands are bounded and protected by finite leases; the hub must remain safe and autonomous if the router or bus disappears.
 - SPI traffic carries target/profile commands, leases, clock metadata and lower-rate telemetry. It does not carry raw tach transitions or per-millisecond PWM updates.
@@ -80,6 +82,18 @@ I2SPI v3 is the **primary wired expansion path** for larger fan arrays. ESP-NOW 
 
 The fan-hub SPI application protocol draft is in `docs/FAN_HUB_SPI_PROTOCOL.md`; the I2SPI integration notes are in `docs/I2SPI_INTEGRATION.md`.
 
+## M6.5 response-readiness decision
+
+The V1 response-readiness topology is now specified (design decision; not yet implemented):
+
+- Keep the I2SPI v3 external ATtiny412 selector per fan hub and preserve the hardware equation `CS = CS_STROBE OR ARMED_N`. The integrated-S3 I2C-slave-selector candidate is not selected for the first hardware revision.
+- Add one local 3.3 V `SPI_READY` trace from the hub S3 to ATtiny412 PA3 (physical pin 7). PA3 is currently `PinSensorPower` in the generic sensor-node firmware; the fan-hub selector variant must remove that sensor-rail function and must not carry the generic pass-FET circuit.
+- Extend the four-byte I2SPI identity status for this fan-hub selector variant: bit 4 = `SPI_TRANSACTION_READY`; bit 5 = `SPI_READY_SUPPORTED`. The selector samples PA3 in its I2C read callback. Old/general selector nodes do not advertise the capability, and the Router must fail closed rather than assume a fixed delay.
+- READY is asserted only after one complete 64-byte SPI-slave transaction descriptor has been accepted by the ESP-IDF queue. It is lowered in the bounded completion path; the Core 0 transport task prepares and queues the next request or response descriptor, then asserts READY again. The Router serializes one outstanding request and checks the identity status before each transaction.
+- The S3 GPIO number, pull-down value and carrier trace are not assigned until the exact SuperMini board revision and exposed-pad continuity are confirmed. No hardware or SPI-transport validation is claimed.
+
+Required cross-repository follow-up: update the fan-hub selector variant in `SlimeVR-Tracker-ESP`, extend the `qemu_esp32` I2SPI model/qtests for the status bits and readiness transitions, then implement the ESP-IDF driver and verify the one-slot queue/ISR handoff.
+
 ## CI evidence and limits
 
 CI run [46551273021](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46551273021) passed on commit `811804c2` after keeping the portable codec out of the unused ESP-IDF component graph. It passed native timing, controller, codec, ESP-IDF 5.5.6 build and QEMU boot. Earlier baseline run [46540801591](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46540801591) also passed before protocol changes.
@@ -88,7 +102,7 @@ CI run [46551273021](https://github.com/HelaFaye/esp32-fan-array-driver/actions/
 2. ESP-IDF 5.5.6 ESP32-S3 firmware build passed.
 3. qemu_esp32 boot smoke passed.
 
-The portable codec and endpoint dispatcher are compiled in separate executables with `-std=c11 -Wall -Wextra -Werror -pedantic`. Codec golden-vector/CRC/malformed-frame/padding/poll tests and endpoint HELLO/status/targets/lease/expiry/idempotency/sequence tests passed the native job in run [#57](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46552746101). The QEMU job in that run was still running at this documentation update. Runs #55 and #56 exposed, respectively, an unused helper and duplicate test `main()`; those CI integration issues were corrected in later commits.
+The portable codec and endpoint dispatcher are compiled in separate executables with `-std=c11 -Wall -Wextra -Werror -pedantic`. Codec golden-vector/CRC/malformed-frame/padding/poll tests and endpoint HELLO/status/targets/lease/expiry/idempotency/sequence tests passed the native job in run [#57](https://github.com/HelaFaye/esp32-fan-array-driver/actions/runs/46552746101). Run #57 also completed its pinned qemu_esp32 build, ESP32-S3 firmware build and outputs-disabled boot smoke successfully. Runs #55 and #56 exposed, respectively, an unused helper and duplicate test `main()`; those CI integration issues were corrected in later commits.
 
 The QEMU log confirms `app_main()` ran, printed all four phase-plan entries, and reported `FAN_HUB_READY ... outputs=disabled`. The outputs-disabled gate is intentional. This smoke proves application startup and logging in the modeled environment; it does **not** validate LEDC waveform quality, PCNT behavior with real tach edges, electrical noise immunity, fan response, thermal protection, multi-hub transport or acoustic cancellation.
 
@@ -96,13 +110,14 @@ No physical SuperMini/fan validation has been performed. Native software tests a
 
 ## Next implementation sequence
 
-1. **Integrate the ESP-IDF SPI-slave transport on Core 0.** First settle the response-ready mechanism and pin budget; then add queued DMA/transaction buffers, request-completion processing and an immutable response buffer for the separate poll transaction. Keep all callbacks bounded and out of Core 1.
-2. **Connect the portable dispatcher to a Core 1 mailbox.** Publish complete latest target snapshots; Core 1 alone calls `fan_controller_set_target()`. Ensure lease expiry restores the local target through the same mailbox even with no SPI traffic.
-3. **Add a fan-hub-specific QEMU model and qtests.** Exercise the application frame, request/poll phases, busy/not-ready handling, duplicate requests, malformed frames and lease expiry; do not treat the existing ICM45686 I2SPI model as a fan endpoint.
-4. **Bring up the local four-port hardware path.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with four characterized identical fans.
-5. **Implement Master Router S3 I2SPI host and selector control.** Validate one selector node and one fan hub before adding more targets. Test one-hot MISO ownership, missing/malformed nodes, lease expiry and telemetry budgets.
-6. **Add standalone operation.** Implement NVS-backed local curves, temperature inputs and finite-lease expiry behavior before relying on router connectivity.
-7. **Integrate two hubs on one chain and then the S3+C5 router.** Measure transaction utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior.
-8. **Scale only from measurements.** Add FAN_SYNC if software time discipline cannot meet the measured phase budget. Test a second chain before approaching 64 channels.
+1. **Implement the fan-hub selector READY extension.** Build the ATtiny412 fan-hub variant with PA3 as a sampled READY input, status bits 4/5 and no sensor-power FET; add the local S3 READY trace and fail-low reset behavior. Choose the S3 GPIO only after the exact SuperMini revision is verified.
+2. **Implement the ESP-IDF SPI-slave transport on Core 0.** Use a one-slot queued transaction, a bounded completion callback and a single owner task. Lower READY on completion; raise it only after the next complete request/response descriptor is queued. Keep all endpoint work off Core 1.
+3. **Connect the portable dispatcher to a Core 1 mailbox.** Publish complete latest target snapshots; Core 1 alone calls `fan_controller_set_target()`. Ensure lease expiry restores the local target through the same mailbox even with no SPI traffic.
+4. **Add a fan-hub-specific QEMU model and qtests.** Exercise I2SPI READY capability/status transitions, one-slot request/poll queueing, matching responses, duplicate requests, malformed frames and lease expiry; do not treat the existing ICM45686 I2SPI model as a fan endpoint.
+5. **Bring up the local four-port hardware path.** Identify the exact SuperMini/carrier revision, verify GPIO continuity and signal conditioning, measure 25 kHz PWM, tach electrical levels, fan startup current and local controller behavior with four characterized identical fans.
+6. **Implement Master Router S3 I2SPI host and selector control.** Validate one selector node and one fan hub before adding more targets. Test one-hot MISO ownership, missing/malformed nodes, lease expiry and telemetry budgets.
+7. **Add standalone operation.** Implement NVS-backed local curves, temperature inputs and finite-lease expiry behavior before relying on router connectivity.
+8. **Integrate two hubs on one chain and then the S3+C5 router.** Measure transaction utilization, command latency, clock offset/uncertainty, fault isolation and acoustic phase behavior.
+9. **Scale only from measurements.** Add FAN_SYNC if software time discipline cannot meet the measured phase budget. Test a second chain before approaching 64 channels.
 
 The detailed milestone owners and exit criteria are maintained in `docs/DEVELOPMENT_PLAN.md`.

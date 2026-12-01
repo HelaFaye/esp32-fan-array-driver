@@ -1,6 +1,6 @@
 # Fan-hub SPI application protocol
 
-_Status: V1 frame contract frozen. Portable codec and command/lease dispatcher implemented; strict native codec and endpoint tests pass in CI run #57. ESP32-S3 SPI-slave transport, I2SPI readiness signaling and physical validation remain unimplemented._
+_Status: V1 frame contract frozen. Portable codec and command/lease dispatcher implemented; strict native tests pass in CI runs #57–#60. The V1 I2SPI READY signaling design is selected and documented; ESP32-S3 SPI-slave transport, selector firmware and physical validation remain unimplemented._
 
 ## 1. Scope and layering
 
@@ -12,15 +12,22 @@ One selected target represents one fan-hub MCU, initially controlling four local
 
 V1 uses an explicit two-phase request/response exchange. It does **not** assume that an SPI slave can calculate a response while the bytes of the request are still clocking.
 
-1. The router asserts the selected hub's CS and clocks exactly 64 request bytes on MOSI. MISO during this request phase is ignored.
-2. The router deasserts CS. The hub validates and processes the request, then prepares one complete 64-byte response.
-3. The router performs a separate 64-byte read/poll transaction by transmitting 64 zero bytes. The hub returns the prepared response on MISO.
-4. If the response status is BUSY, the router may repeat the zero-filled poll, with a bounded retry count/deadline. It must not send a different request until the prior request has reached a terminal response or the transport timeout policy has run.
-5. The hub may return BUSY while work is pending. It must never expose a partially updated response buffer.
+1. Before every SPI transfer, the router reads the selected fan-hub selector's four-byte I2SPI identity block. The fan-hub selector must advertise `SPI_READY_SUPPORTED` in status bit 5 and report `SPI_TRANSACTION_READY` in status bit 4. A node without the capability is not a conforming fan-hub target.
+2. With no request outstanding, READY authorizes one request transaction: the router asserts the selected hub's CS and clocks exactly 64 request bytes on MOSI. MISO during this request phase is ignored.
+3. The router deasserts CS. The ESP32-S3 completion path lowers READY; Core 0 validates and processes the request, prepares one complete 64-byte response, queues the response transaction, and raises READY only after `spi_slave_queue_trans()` succeeds.
+4. While waiting for READY, the router keeps CS_STROBE high and re-reads I2SPI identity status. It does not use a fixed turnaround delay and does not clock speculative poll transactions.
+5. Once READY is high while the router has a request outstanding, it authorizes the separate 64-byte read/poll transaction. The router transmits 64 zero bytes; the hub returns the queued response on MISO.
+6. After the response transaction completes, READY is lowered; the hub queues its next receive descriptor and raises READY again. The router validates the response before issuing a different request.
 
-An all-zero 64-byte MOSI transfer is reserved as a response poll and is not a valid request frame. The host must not interpret arbitrary MISO bytes during a request phase as a response. Each request has one sequence number; the terminal response echoes that sequence and opcode. Transport retry of the same request must be idempotent.
+The ESP32-S3 transport uses a one-slot transaction queue for the first implementation: the next descriptor is either the request receiver or the response transmitter, never an unbounded pipeline of stale dummy buffers. READY means that exactly one complete transaction descriptor is queued. The router's protocol state determines whether it should send a request or a response poll. Only one application request may be outstanding per hub.
 
-The first endpoint implementation must verify the ESP-IDF SPI-slave DMA/CS behavior and response-buffer handoff. The portable codec does not itself prove the peripheral's turnaround timing.
+An all-zero 64-byte MOSI transfer is reserved as a response poll and is not a valid request frame. The host must not interpret arbitrary MISO bytes during a request phase as a response. Every accepted request has one sequence number; the terminal response echoes that sequence and opcode. Transport retry of the same request must be idempotent.
+
+A frame that passes framing/CRC checks but contains an invalid operation or payload receives the endpoint's defined error response. A frame that cannot be safely decoded (for example, bad magic, unsupported version or CRC failure) must not mutate state; the transport may drop it and re-arm the receive slot, causing the router's response deadline to expire. The router must retry only under its bounded transport policy and must validate the matching sequence/opcode/CRC.
+
+The local READY trace and selector status extension are specified in [I2SPI_INTEGRATION.md](I2SPI_INTEGRATION.md). READY is a transaction-queue handshake, not a global hub-ready/fan-running signal. It does not add a conductor to the standard I2SPI cable.
+
+The portable codec and endpoint do not themselves prove the ESP-IDF peripheral's callback timing, queue ownership or response-buffer handoff. Those remain transport tests.
 
 ## 3. Frozen V1 frame layout
 

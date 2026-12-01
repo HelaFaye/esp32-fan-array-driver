@@ -63,31 +63,35 @@ The fan-hub SPI protocol defines:
 
 The Master Router must never send direct 1 kHz PWM writes. It sends supervisory setpoints and reads telemetry at a rate established by bus-budget measurements. Each fan hub performs the 1 kHz local loop and buffers its own tach-edge data.
 
-### 4.1 SPI-slave response readiness is an open integration decision
+### 4.1 Selected V1 response-readiness design
 
-The 64-byte application frame and separate zero-filled response poll are defined, but they do
-not by themselves guarantee that an ESP32-S3 SPI slave has a response queued before the
-router starts the poll transaction. The ESP-IDF SPI-slave driver is queue-based; the host
-must follow a readiness contract rather than assume that a just-finished request has already
-been processed.
+**Decision: retain one external I2SPI selector MCU per fan hub and add one local PCB-level `SPI_READY` signal. The fan-hub ESP32-S3 will not also act as the I2SPI I2C-slave selector in the first hardware revision.** This is a design decision; the selector firmware, S3 transport and physical signal still require implementation and validation.
 
-The standard I2SPI cable uses all eight conductors (3V3, GND, SCK, MOSI, MISO, CS_STROBE,
-CHAIN_SDA and CHAIN_SCL). **Do not add or assume a dedicated READY conductor** without
-revising the harness specification.
+This keeps the existing I2SPI v3 selection plane and its external hardware chip-select gate. It avoids putting selector-frame handling and chip-select state changes into the fan-hub's Core 0 I2C interrupt path. The shared RJ45 harness remains unchanged.
 
-Candidate to evaluate first: let the fan-hub ESP32-S3 also implement its I2SPI v3 I2C-slave
-node role. It can then expose its application-response-ready state through the existing
-IDENTIFY/status read, potentially using a newly specified status bit. This would avoid a new
-cable conductor and may remove the separate selector MCU, while retaining an external
-combinational CS gate for deterministic CS_STROBE timing. This is a candidate only: the I2SPI
-status extension, node addressing, ESP-IDF I2C-slave ISR constraints, GPIO budget and
-simultaneous I2C/SPI operation must be reviewed and tested before adoption.
+**Local signal and selector status**
 
-Alternative: keep the separate selector MCU and add a local PCB-level READY link from the
-fan-hub S3 to the selector, which then needs a specified way to report readiness to the
-router. A revised cable with a dedicated READY signal is a last resort, not an implicit
-change to I2SPI v3. Fixed-delay polling without a bounded/verified worst-case response time
-is not an acceptable substitute for readiness.
+- The fan-hub S3 provides one 3.3 V `SPI_READY` output connected by a local PCB trace to the fan-hub selector's ATtiny412 PA3 input (physical package pin 7). This is not an RJ45 conductor and is not routed between hubs.
+- In the generic ATtiny412 reference node, PA3 is `PinSensorPower`, used to drive a sensor-rail pass FET. A fan-hub selector does not switch a remote sensor rail: fans use the hub's local fan-power design. Its dedicated firmware variant must therefore remove the sensor-power output/FET function and use PA3 only as `SPI_READY`. Do not connect the generic sensor-power FET to this net or reuse the generic sensor-node binary unchanged.
+- Preserve the ATtiny412 reference functions on PA1/PA2 (I2C), PA6 (CS_STROBE input), PA7 (hardware-gated chip-select output) and PA0 (UPDI). The existing external combinational gate remains `CS = CS_STROBE OR ARMED_N`; the selector MCU does not bit-bang SPI chip select.
+- The READY net must fail low (not ready) while either MCU is reset or unpowered. Provide a hardware pull-down at the selector input, and initialize the S3 output low before starting the SPI peripheral. Final pull-down value, series protection and power-sequencing details belong in the reviewed carrier/selector schematic.
+- Extend the four-byte I2SPI identity status byte for this fan-hub selector variant: bit 4 = `SPI_TRANSACTION_READY`; bit 5 = `SPI_READY_SUPPORTED`. The selector sets bit 5 to advertise this extension and samples PA3 when servicing the I2C identity read to report bit 4. The identity block remains four bytes; the standard eight-conductor cable and three-byte I2SPI command frame do not change. Generic sensor selector nodes leave these fan-hub-specific bits clear.
+- The router must fail closed for a fan-hub target whose identity status lacks `SPI_READY_SUPPORTED`; it must not silently fall back to an assumed delay.
+
+`SPI_TRANSACTION_READY` means that exactly one complete 64-byte SPI-slave transaction descriptor has been accepted by the ESP-IDF driver queue and the next transaction may be clocked. The router's two-phase application state determines what that transaction is for: an initial request descriptor before a request, or the prepared response descriptor while a request is outstanding. The bit is not a statement that the fan controller is running, that the hub is thermally safe, or that arbitrary additional SPI transactions may be pipelined.
+
+**Required exchange**
+
+1. On boot, the hub holds `SPI_READY` low, initializes the SPI-slave peripheral and queues its first receive descriptor. Only after queue success does it assert `SPI_READY`.
+2. The router sends one 64-byte application request with CS_STROBE framing, then deasserts CS. The SPI completion callback lowers READY immediately; it performs only bounded ISR-safe signaling. A single Core 0 transport task owns `spi_slave_get_trans_result`, endpoint dispatch and all subsequent queue operations.
+3. The transport task validates/processes the request, prepares the complete response in a private buffer, queues that response descriptor, and only then raises READY. No partially written response is exposed.
+4. The router reads the selected node's four-byte I2SPI identity block (`IDENTIFY` followed by read). If READY is low, it keeps CS_STROBE high and repeats the status read according to its scheduler/deadline policy. When READY is high, the outstanding-request state tells it to send the separate all-zero 64-byte poll and receive the queued response.
+5. After the response poll completes, READY goes low in the completion path. The transport task re-arms a receive descriptor and raises READY only after that descriptor is queued. The router checks READY again before issuing the next request.
+6. Only one application request may be outstanding per hub. The router validates response magic, version, kind, opcode, sequence, length and CRC. A missing/invalid response is a transport failure; it is never accepted as telemetry.
+
+The one-slot queue and READY level replace a guessed fixed turnaround delay. The implementation must prove the queue/ISR handoff, status transitions and timeout/retry behavior in qtests before hardware use. The S3 GPIO number remains deliberately unassigned until the exact SuperMini manufacturer/revision and carrier continuity are known.
+
+The integrated-S3 I2C-slave selector remains a possible later design, not the V1 choice. Revisit it only with a verified board pin budget and measured concurrent I2C-target/SPI-slave behavior; it must preserve the external hardware CS gate and must not interfere with Core 1 control.
 
 ## 5. Timing and synchronization
 

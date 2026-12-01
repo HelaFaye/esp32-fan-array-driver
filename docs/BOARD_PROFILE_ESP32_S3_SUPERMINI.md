@@ -30,6 +30,7 @@ Other handoff-proposed resources:
 - GPIO12: proposed external NTC ADC input.
 - GPIO13: proposed USB-C PD voltage sense through a suitably sized divider.
 - GPIO48 (or a verified alternative): addressable status LED; many boards route GPIO48 to an onboard RGB LED.
+- One additional, not-yet-assigned S3 GPIO output: local `SPI_READY` trace to the fan-hub ATtiny412 selector's PA3 input. This trace stays on the carrier/selector PCB and is not an I2SPI cable conductor.
 
 The firmware Kconfig defaults use PWM GPIO4–7 and tach GPIO8–11. Runtime checks reject duplicate assignments and several known reserved GPIOs, but software cannot identify every clone-specific routing conflict.
 
@@ -74,7 +75,8 @@ USB-C VBUS fallback at 5 V may support MCU programming/configuration, but do not
 - Manufacturer, board revision/batch and ESP32-S3 package marking.
 - Flash/PSRAM configuration and GPIO33–37 availability.
 - Continuity-checked PWM4–7 and tach8–11 pad/header mapping.
-- Confirmed native USB19/20, button/strap0, I2C1/2, LED48 and UART/JTAG conflicts.
+- Confirmed native USB19/20, button/strap0, I2C1/2, LED48, UART/JTAG conflicts, and one continuity-verified `SPI_READY` output GPIO.
+- Selector-side PA3 READY input, removal of the generic sensor-power FET connection, common 3.3 V logic reference, hardware default-low pull-down, and reset/power-sequencing behavior.
 - Complete fan PWM open-drain buffer schematic and verified polarity.
 - Tach pull-up/RC schematic and confirmation that input levels remain 0–3.3 V.
 - 12 V power tree, PD contract, power-good gating, port protection, ground return, connector/current and startup margin.
