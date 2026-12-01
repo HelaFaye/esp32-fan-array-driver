@@ -26,8 +26,8 @@ jobs:
       - name: Compile strict native fan-hub SPI codec tests
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic \\
-            -Icomponents/fan_hub_spi/include \\
-            components/fan_hub_spi/fan_hub_spi.c tests/test_fan_hub_spi.c \\
+            -Icomponents/fan_hub_spi/include \
+            components/fan_hub_spi/fan_hub_spi.c tests/test_fan_hub_spi.c \
             -o "$RUNNER_TEMP/fan-hub-spi-test"
           "$RUNNER_TEMP/fan-hub-spi-test"
   firmware-qemu:
