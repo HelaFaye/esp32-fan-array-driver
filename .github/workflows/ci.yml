@@ -23,11 +23,13 @@ jobs:
             components/fan_controller/fan_controller.c tests/test_fan_controller.c \
             -o "$RUNNER_TEMP/fan-controller-test"
           "$RUNNER_TEMP/fan-controller-test"
-      - name: Compile strict native fan-hub SPI codec tests
+      - name: Compile strict native fan-hub SPI codec and endpoint tests
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic \
             -Icomponents/fan_hub_spi/include \
-            components/fan_hub_spi/fan_hub_spi.c tests/test_fan_hub_spi.c \
+            components/fan_hub_spi/fan_hub_spi.c \
+            components/fan_hub_spi/fan_hub_spi_endpoint.c \
+            tests/test_fan_hub_spi.c tests/test_fan_hub_spi_endpoint.c \
             -o "$RUNNER_TEMP/fan-hub-spi-test"
           "$RUNNER_TEMP/fan-hub-spi-test"
   firmware-qemu:
