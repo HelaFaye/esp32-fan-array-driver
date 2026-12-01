@@ -1,0 +1,172 @@
+# Fan-acoustic audio synthesis handoff
+
+_Last updated: 2026-11-30 (America/Los_Angeles)_
+
+## Goal and scope
+
+The requested audio output is produced **by the cooling fans themselves**. Do not add a speaker, audio DAC, I2S codec or amplifier as the primary playback path. The first implementation target is a four-voice aerodynamic synthesizer using the four independent fan channels on the ESP32-S3 SuperMini V1 hub.
+
+This is a new acoustic operating mode layered over the existing local RPM controller. It is not a replacement for the fan controller and must never outrank cooling, tach/stall detection, temperature limits, electrical limits or hardware fault handling.
+
+Two file types are in scope:
+
+- **MIDI:** parse note-on/note-off and timing events, allocate concurrent notes to fan voices, and convert each note to a target blade-pass frequency/RPM.
+- **Basic WAV:** analyze or transform PCM WAV audio into a reduced pitch/rhythm/envelope event sequence (a fan score). WAV samples cannot be reproduced faithfully through ordinary four-wire fan inputs. This mode is acoustic sonification, not sample-accurate audio playback.
+
+## Reference recording analyzed
+
+The user supplied `(gizmo-sings).wav` as the first reference recording.
+
+| Property | Result |
+|---|---:|
+| Container / encoding | RIFF/WAVE, signed PCM, 16-bit |
+| Channels | 2 (highly correlated; correlation 0.9974) |
+| Sample rate | 44,100 Hz |
+| Duration | 28.9839 s |
+| Peak absolute sample | 0.5602 |
+| Overall RMS | -16.12 dBFS |
+| SHA-256 | `50a00fee9923ae4b9c49963f33e4eed7b0fa861e30e10d5ce2508284156288c2` |
+
+The binary recording is user-provided copyrighted media. **Do not add the WAV itself to this public repository.** The hash identifies the local input used for this analysis.
+
+### First-pass pitch analysis
+
+A mono downmix was resampled to 22.05 kHz and processed with librosa pYIN using a 2048-sample frame, 220-sample hop, C3–C7 search range and a voiced-probability threshold of 0.65. Stable regions generally had median voiced probability around 0.95–0.98.
+
+This is a first-pass **dominant monophonic melody estimate**, not a verified transcription or a complete multi-pitch score. Low-confidence/unvoiced regions were discarded. Note boundaries are approximate because the analysis window spans about 93 ms and vibrato/transition regions can split or shift events. The short G♯4-to-G4 transition near 24 s should be reviewed as a possible glide rather than assumed to be two discrete notes.
+
+| Approx. start (s) | Approx. end (s) | Dominant pitch |
+|---:|---:|---|
+| 1.42 | 2.31 | G4 |
+| 3.31 | 4.10 | G4 |
+| 5.00 | 8.25 | E5 |
+| 8.71 | 9.29 | E5 |
+| 10.31 | 13.43 | G5 |
+| 13.66 | 14.29 | G5 |
+| 14.98 | 18.17 | F5 |
+| 19.17 | 19.57 | F5 |
+| 20.91 | 21.90 | G5 |
+| 22.04 | 23.41 | E5 |
+| 23.95 | 24.10 | G♯4 (transition; verify) |
+| 24.11 | 25.04 | G4 |
+| 25.21 | 26.12 | E5 |
+| 26.21 | 27.27 | G5 |
+| 27.33 | 27.54 | F5 |
+| 28.01 | 28.33 | E5 |
+
+This is sufficient to create a first pitch-contour demonstration, but not enough to claim faithful reconstruction of the recording. The extractor tracked one dominant pitch; it did not establish that the complete clip contains no accompaniment or simultaneous pitches.
+
+## Acoustic mechanism and mapping
+
+Use the fan blade-pass tone as the first pitch source:
+
+\[
+f_{BPF}=\frac{B\times RPM}{60}
+\qquad
+RPM_{target}=\frac{60\times f_{note}}{B}
+\]
+
+where (B) is the measured blade count for that specific fan. Actual acoustic spectra may have stronger motor/commutation tones or BPF harmonics, and BPF prominence varies with fan, shroud, grille and operating point. The formula is a starting model, not proof that the calculated pitch will be audible or musically dominant.
+
+The analyzed melody spans approximately G4 (392 Hz), G♯4 (415 Hz), E5 (659 Hz), F5 (698 Hz) and G5 (784 Hz). An initial one-octave-down mapping is worth testing:
+
+| Original pitch | One octave down | BPF target (Hz) | RPM at 7 blades | RPM at 9 blades |
+|---|---|---:|---:|---:|
+| G4 | G3 | 196.00 | 1,680 | 1,307 |
+| G♯4 | G♯3 | 207.65 | 1,780 | 1,384 |
+| E5 | E4 | 329.63 | 2,825 | 2,198 |
+| F5 | F4 | 349.23 | 2,993 | 2,328 |
+| G5 | G4 | 392.00 | 3,360 | 2,613 |
+
+The 7- and 9-blade columns are examples only. No blade count or RPM capability is established for the selected physical fans. Confirm each fan's blade count, safe RPM range, stable minimum, tach pulses/revolution, and acoustic spectrum before enabling this mapping. Per-fan octave folding or transposition may be needed to fit the real envelope.
+
+## Non-negotiable control and safety rules
+
+1. **Cooling wins.** The final fan target must be arbitrated after the audio request: hardware/fault limits, thermal cooling demand and validated minimum RPM override the music target.
+2. **No audio note may stop a fan.** MIDI note-off or WAV silence returns that fan to its safe local cooling setpoint, never to zero duty/RPM unless an independently validated cooling policy explicitly allows it.
+3. If required cooling RPM is outside the note's calibrated pitch range, the voice is unavailable or the note is remapped. Never violate the cooling target to preserve a melody.
+4. Preserve tach-loss, stall recovery, watchdog, power and temperature fault paths. Audio is a low-priority request source.
+5. Do not modulate the standard four-wire fan PWM carrier to encode audio. Keep the V1 25 kHz control carrier; the duty command controls motor speed. The carrier is not a sample-rate audio output.
+6. Disable or explicitly arbitrate competing RPM-dither and rotor-phase acoustic modes while audio owns a voice. Do not let two controllers fight over one fan's RPM target.
+7. Fan inertia imposes attack/release and pitch-slew limits. Measure them. Do not assume arbitrary MIDI note rates or fast vibrato are achievable.
+8. Loudness/velocity is not independently controllable from pitch on a conventional four-wire fan. Any amplitude envelope is only an approximate, calibrated speed/timbre adjustment and must remain inside the cooling envelope.
+9. A spinning fan always produces sound. The hub cannot create true silence while maintaining cooling. The steady cooling floor will remain audible.
+
+## Recommended software partition
+
+- Keep the existing 1 kHz Core 1 controller as the only owner of LEDC, PCNT/tach and per-fan controller state.
+- Put MIDI parsing, file/score input and event scheduling on Core 0 or on a host-side tool. Publish complete, bounded audio target snapshots through a mailbox; never write LEDC or mutate the Core 1 controller directly from an audio parser.
+- Insert one explicit target arbiter before the current RPM controller. Inputs include local thermal/cooling target, manual/host target, and optional audio target. The arbiter applies safety clamps and priority before the existing RPM loop.
+- Represent an audio voice as a bounded event stream (voice, note/pitch, start, duration/note-off, velocity/optional envelope). The score format must be versioned and reject malformed timing, out-of-range voice IDs, overflow and unbounded queues.
+- Start with a host-side WAV analyzer that converts source PCM into a compact fan-score event stream. This avoids requiring full multi-pitch analysis on the S3. MIDI can be parsed on-host initially as well; later add bounded Standard MIDI File Type 0/1 parsing on the hub if standalone playback is needed.
+- The current repository does not yet implement audio file storage, USB mass-storage host, or a file-transfer command protocol. Do not imply that files can already be copied to the hub. Choose and document a transport before implementing standalone file playback; a host-streamed score is the smallest first prototype.
+- Do not add I2S or an audio DAC for this fan-only requirement.
+
+## Implementation sequence / exit criteria
+
+### A0 — Reference analysis (partially complete)
+
+- Input WAV metadata and SHA-256 recorded above.
+- First-pass dominant pitch contour extracted.
+- Remaining: human/spectrogram review of note boundaries, identify any simultaneous components, and preserve a reproducible host-side analysis script plus machine-readable score. No fan has yet reproduced a note.
+
+### A1 — Characterize one real fan
+
+For every candidate fan model, record exact part number, blade count, tach PPR, PWM electrical requirements and validated RPM range. Sweep RPM only inside the safe range and capture:
+- tach-derived actual RPM and settling time for up/down setpoint steps;
+- acoustic spectrum with microphone position and calibration recorded;
+- BPF peak and harmonics versus RPM;
+- dominant motor/commutation tones and competing peaks;
+- loudness/tonal variation, resonance and usable note range;
+- behavior with the intended shroud/grille and with neighboring fans running.
+
+Exit only when a measured mapping from requested note to safe RPM and observed acoustic peak exists for that fan.
+
+### A2 — Single-fan pitch proof
+
+- Add a host tool to map MIDI note numbers/frequencies to a characterized fan profile.
+- Add a bounded audio target request path through the safety arbiter.
+- Play slow single-note steps and a short melody on one physical fan.
+- Measure pitch error, onset/settling, note release behavior and cooling override.
+- Keep output enable disabled by default until a specific fan profile and limits are provided.
+
+### A3 — MIDI and four-voice scheduler
+
+- Support Standard MIDI File note-on/note-off and tempo conversion; initially prioritize Type 0/1 and explicitly document unsupported meta-events/controllers.
+- One note per physical fan voice; four simultaneously sounding fundamentals maximum on the direct-wired four-port hub. Natural fan harmonics are not additional independent voices.
+- Add voice allocation/stealing policy, transposition/octave folding, rests, note release to cooling floor and bounded event queues.
+- Test timing determinism and all safety overrides in strict native tests.
+
+### A4 — Basic WAV sonification
+
+- Define supported input precisely: start with uncompressed PCM WAV (16-bit integer; mono/stereo) and reject unsupported codec/bit-depth/channel layouts cleanly.
+- Host-side analysis should estimate dominant pitches, onset/offset, rhythm and a coarse envelope; optionally extract up to four simultaneous components only after multi-pitch quality is demonstrated.
+- Convert that analysis into the same versioned fan-score format used by MIDI.
+- This renders an approximation of pitch/rhythm through fan acoustics; it does not reproduce WAV samples or the source timbre.
+
+### A5 — Physical validation and refinement
+
+- Compare acoustic recordings of fan output against the reference pitch contour and timing.
+- Quantify pitch error, note-on latency, settling time, note-off behavior, voice cross-talk and available polyphony.
+- Test simultaneous cooling load and inject tach loss, stall, thermal alarm, power loss and host disconnect; all must override audio safely.
+- Only then consider timbre/envelope improvements or more fan voices.
+
+## Required tests
+
+Native tests: MIDI delta-time/tempo conversion, malformed file rejection, note-on/off, voice allocation, overlapping notes, queue bounds, BPF pitch-to-RPM mapping, octave folding, per-fan calibration, min/max RPM clamp, note-off-to-cooling-floor, thermal override, tach fault override, stale-score expiry and scheduler wrap/overflow.
+
+Emulator tests: event scheduling and command/arbiter logic can be tested with a fake fan plant and fault injection. QEMU cannot establish acoustic tone, microphone SPL, fan inertia, motor resonance or actual blade-pass prominence.
+
+Physical tests: oscilloscope/logic analyzer for 25 kHz fan PWM and tach electrical levels; independent RPM measurement; current/inrush logging; microphone/spectrum capture; repeatable fan/shroud geometry and room/mic placement.
+
+## Current status and next engineer instructions
+
+**Status:** requirements and one reference clip analyzed; no firmware, audio parser, score format, acoustic model or physical playback implementation exists yet. The existing RPM controller is reusable, but audio requests must go through a new arbiter and may not write hardware directly.
+
+Next engineer should begin at A1, not start by writing a WAV player. First identify the actual fan model(s) and measure blade-pass prominence, safe RPM range and RPM step response. Use the supplied pitch contour as a test vector, verify the fan can produce even one stable note, then add the MIDI scheduler. Keep the original WAV outside the repository; use its SHA-256 above to identify the reference during local testing.
+
+Relevant existing design:
+- `docs/ARCHITECTURE.md` — real-time control partition, PWM/acoustic modes and safety priority.
+- `docs/FAN_CONTROLLER_FIRMWARE.md` — current LEDC/PCNT/GPIO implementation and outputs-disabled status.
+- `docs/DEVELOPMENT_PLAN.md` — milestone plan.
+- `docs/PROGRESS.md` — verified software state and current evidence boundaries.
