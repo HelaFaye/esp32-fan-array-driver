@@ -29,3 +29,13 @@ This repository is an initializing ESP32-S3 master plus distributed fan-controll
 - Use `qemu_esp32` to boot the actual ESP32-S3 firmware and verify modeled GPIO, PWM/LEDC, timer, watchdog, and transport behavior. Use physical boards and real fans for PWM electrical levels, tach feedback, current draw, thermal response, acoustic output, and fail-safe behavior not modeled by QEMU.
 - Define and test a safe output state for boot, reset, watchdog, missing master, invalid command, and node communication timeout. Do not energize a fan array or test high-current outputs without a documented power-stage limit and controlled bench setup.
 - Do not invent fan connector pinouts, PWM polarity/frequency, tach pulses-per-revolution, safe duty cycle, or thermal limits. Derive them from the exact fan and controller datasheets or measurements.
+
+## Regular upstream and dependency review
+
+This firmware project depends on ESP-IDF and the sibling qemu_esp32 emulator for target integration tests.
+- At the start of work touching an integration, check the authoritative upstream repository, supported development branch, recent commits, tags/releases, changelog, and relevant security advisories.
+- While the integration remains active, repeat this review at least monthly and before releases or major integration milestones. Record the review date, exact upstream refs/versions, relevant changes, and whether each was adopted, deferred, or rejected with a reason.
+- Check for upstream fixes to known local issues, API/ABI changes, compatibility breaks, and security fixes. Do not assume a locally pinned version is current merely because it builds.
+- Compare changes before adopting them. Prefer narrow, reproducible updates or backports over blind merges. Preserve local modifications, patch provenance, hashes, attribution, and license notices.
+- Run the upstream component's applicable tests and this repository's integration tests after updates. Keep version pins when a newer revision is not yet validated, and explain why.
+- Contribute generally useful fixes to the project that owns the defect when appropriate; link the upstream issue, PR, or commit in the local progress/handoff record.
