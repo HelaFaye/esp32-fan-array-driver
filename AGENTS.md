@@ -65,13 +65,14 @@ Applies to forks and to copied/vendored code, submodules, patches, generated cod
 
 ## Project-specific rules
 
-This repository is an initializing ESP32-S3 master plus distributed fan-controller firmware project for an MI50 cooling array. Its README defines an independent host simulator, protocol layer, firmware, tests, and a pinned `qemu_esp32` backend.
+This repository is developing an ESP32-S3 master and distributed fan-controller system for an MI50 cooling array. The default `main` branch is still a bootstrap scaffold; the substantial protocol, firmware, tests, and QEMU integration live on separately named work branches. Inspect the active branch tree before assuming any of those components or workflows exist.
 
 - Read the protocol specification, safety requirements, architecture decisions, and current plan/progress/handoff before changing state machines or wire formats. Update those records as requirements and verification change.
 - Preserve the separation between the master coordinator, node-local PWM/tachometer operation, transport, and host tooling. Fan safety must not depend on USB, desktop software, or a functioning master.
-- Test the protocol and control state machine in the deterministic virtual-node harness with fault injection: packet loss, malformed frames, stale commands, node reset, bus contention, tachometer stall, and communications loss. Extend the existing `.github/workflows/ci.yml` workflow for the complete host suite and supported firmware build targets; avoid a second workflow for the same PR/push checks.
-- Use `qemu_esp32` to boot the actual ESP32-S3 firmware and verify modeled GPIO, PWM/LEDC, timer, watchdog, and transport behavior. Use physical boards and real fans for PWM electrical levels, tach feedback, current draw, thermal response, acoustic output, and fail-safe behavior not modeled by QEMU.
-- Define and test a safe output state for boot, reset, watchdog, missing master, invalid command, and node communication timeout. Do not energize a fan array or test high-current outputs without a documented power-stage limit and controlled bench setup.
+- Where the active branch contains the deterministic virtual-node harness, test packet loss, malformed frames, stale commands, node reset, bus contention, tachometer stall, and communications loss. Keep protocol/model tests separate from ESP-IDF builds and QEMU firmware integration.
+- Inspect `.github/workflows/` on the active branch before referring to a CI workflow. On the current `main` scaffold, `.github/workflows/ci.yml` is not present; when introducing CI, add one focused initial workflow, then extend it on subsequent work branches rather than creating duplicates.
+- Use `qemu_esp32` to boot actual ESP32-S3 firmware only on branches where the firmware target exists and only for peripherals the pinned emulator models. QEMU boot is not proof of PWM waveforms or fan response. Use physical boards and real fans for electrical levels, tach feedback, current draw, thermal response, acoustic output, and fail-safe behavior not modeled by QEMU.
+- Define and test a safe output state for boot, reset, watchdog, missing master, invalid command, and node communication timeout before enabling fan outputs. Do not energize a fan array or test high-current outputs without a documented power-stage limit and controlled bench setup.
 - Do not invent fan connector pinouts, PWM polarity/frequency, tach pulses-per-revolution, safe duty cycle, or thermal limits. Derive them from the exact fan and controller datasheets or measurements.
 
 ## Upstream/dependency scope
