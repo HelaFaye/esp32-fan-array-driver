@@ -71,6 +71,7 @@ The prior MCPWM capture/PWM implementation is not used by the V1 application. It
 | LEDC 4× 25 kHz / 10-bit adapter | Implemented in source | ESP-IDF 5.5.6 build passed; QEMU does not model output waveform |
 | PCNT 4× falling-edge counters | Implemented in source | ESP-IDF build passed; physical tach/filter behavior unmeasured |
 | GPIO timestamp ISR + 2 ms software edge guard | Implemented in source | ESP-IDF build passed; electrical noise behavior unmeasured |
+| Tach edge time vs. controller step time | Fixed 2026-12-14 (`fix/tach-timestamp-race`) | The loop sampled `now_us` before draining ISR-timestamped edges, so an edge newer than `now_us` wrapped the unsigned tach age and declared a running fan `TACH_TIMEOUT`; the same wrap affected startup/recovery hold and recovery timeout. Controller ages now saturate at zero and the loop samples time after draining. Native regression test fails on the old controller and passes on the fix; hardware fault rate before/after is unmeasured |
 | Core 1 control task / Core 0 reservation | Integrated | Firmware build passed; no inter-core transport endpoint yet |
 | USB Serial/JTAG application console | Integrated | QEMU boot smoke now captures the application log |
 | SuperMini GPIO carrier profile | Proposed only | GPIO4–7 PWM and GPIO8–11 tach; exact board revision and continuity not verified |

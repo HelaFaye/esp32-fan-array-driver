@@ -179,7 +179,6 @@ static void controller_core1_task(void *argument)
     uint64_t last_log_us = 0u;
 
     for (;;) {
-        const uint64_t now_us = (uint64_t)esp_timer_get_time();
         fan_tach_edge_t edge;
         fan_controller_output_t output;
 
@@ -189,6 +188,9 @@ static void controller_core1_task(void *argument)
                     &s_fans[edge.channel], edge.edge_index, edge.timestamp_us);
             }
         }
+        /* Sample time after draining so drained edge timestamps are not newer
+           than the controller step time (the controller also saturates). */
+        const uint64_t now_us = (uint64_t)esp_timer_get_time();
 
         for (uint8_t channel = 0; channel < FAN_HUB_MAX_CHANNELS; ++channel) {
             if (fan_controller_step(&s_fans[channel], now_us, &output) != 0) {
