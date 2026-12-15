@@ -15,6 +15,14 @@
 
 static const char *TAG = "fan_hub_v1";
 
+/* ESP-IDF omits disabled bool options from sdkconfig.h, so a disabled option
+   cannot be used as a value. Map it to an explicit value here. */
+#if CONFIG_FAN_LEDC_OUTPUT_INVERT
+#define FAN_HUB_LEDC_OUTPUT_INVERT true
+#else
+#define FAN_HUB_LEDC_OUTPUT_INVERT false
+#endif
+
 #if CONFIG_FAN_CONTROLLER_ENABLE
 static fan_controller_t s_fans[FAN_HUB_MAX_CHANNELS];
 
@@ -139,7 +147,7 @@ static void controller_core1_task(void *argument)
             CONFIG_FAN_LEDC_GPIO_0, CONFIG_FAN_LEDC_GPIO_1,
             CONFIG_FAN_LEDC_GPIO_2, CONFIG_FAN_LEDC_GPIO_3
         },
-        .output_invert = CONFIG_FAN_LEDC_OUTPUT_INVERT
+        .output_invert = FAN_HUB_LEDC_OUTPUT_INVERT
     };
     esp_err_t error = fan_ledc_init(&ledc);
     if (error != ESP_OK) {

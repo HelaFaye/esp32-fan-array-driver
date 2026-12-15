@@ -70,6 +70,21 @@ jobs:
         run: |
           chmod +x "$QEMU_XTENSA"
           python3 qemu/check.py "$RUNNER_TEMP/fan-hub-flash.bin" "$RUNNER_TEMP/fan-hub-run"
+      - name: Compile ESP32-S3 firmware with all fan features enabled
+        # Compile-only: catches code that builds only when optional fan features
+        # are on. The image is not flashed or booted; see ci/sdkconfig.all-features.
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B "$RUNNER_TEMP/build-all-features" \
+            -D IDF_TARGET=esp32s3 \
+            -D SDKCONFIG="$RUNNER_TEMP/sdkconfig.all-features" \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;ci/sdkconfig.all-features" \
+            build
+          # Fail if Kconfig dependencies silently switched any feature off.
+          enabled=$(grep -cE '^CONFIG_FAN_(LEDC_OUTPUT|TACH|CONTROLLER|PWM_OUTPUT)_ENABLE=y$' \
+            "$RUNNER_TEMP/sdkconfig.all-features")
+          echo "fan features enabled: $enabled of 4"
+          test "$enabled" -eq 4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
