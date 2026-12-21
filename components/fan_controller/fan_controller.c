@@ -504,6 +504,29 @@ int fan_controller_step(
     return 0;
 }
 
+static void restart_controller(fan_controller_t *controller, uint64_t now_us)
+{
+    controller->status = FAN_CONTROLLER_OFF;
+    controller->commanded_duty_bp = 0u;
+    controller->integral_duty_bp = 0;
+    controller->measured_rpm = 0u;
+    controller->measured_rpm_valid = false;
+    controller->phase_error_us = 0;
+    controller->phase_error_valid = false;
+    controller->have_tach_baseline = false;
+    controller->have_spinup_detection = false;
+    controller->stable_tach_intervals = 0u;
+    controller->output_saturated = false;
+    controller->slew_remainder = 0u;
+    controller->activation_time_us =
+        now_us + controller->config.startup_delay_us;
+    controller->last_step_time_us = now_us;
+    controller->last_tach_time_us = 0u;
+    controller->spinup_detected_time_us = 0u;
+    controller->recovery_started_time_us = 0u;
+    controller->last_edge_index = 0u;
+}
+
 int fan_controller_set_target(
     fan_controller_t *controller,
     uint32_t target_rpm,
@@ -519,25 +542,28 @@ int fan_controller_set_target(
     }
 
     controller->config.target_rpm = target_rpm;
-    controller->status = FAN_CONTROLLER_OFF;
-    controller->commanded_duty_bp = 0u;
-    controller->integral_duty_bp = 0;
-    controller->measured_rpm = 0u;
-    controller->measured_rpm_valid = false;
-    controller->phase_error_us = 0;
-    controller->phase_error_valid = false;
-    controller->have_tach_baseline = false;
-    controller->have_spinup_detection = false;
-    controller->stable_tach_intervals = 0u;
-    controller->watchdog_latched = false;
-    controller->output_saturated = false;
-    controller->slew_remainder = 0u;
-    controller->activation_time_us =
-        now_us + controller->config.startup_delay_us;
-    controller->last_step_time_us = now_us;
-    controller->last_tach_time_us = 0u;
-    controller->spinup_detected_time_us = 0u;
-    controller->recovery_started_time_us = 0u;
-    controller->last_edge_index = 0u;
+    /* A latched watchdog is a local fault: a new setpoint is stored but must
+     * not clear the latch or leave the fail-safe output. */
+    if (!controller->watchdog_latched) {
+        restart_controller(controller, now_us);
+    }
     return 0;
+}
+
+int fan_controller_clear_watchdog(
+    fan_controller_t *controller,
+    uint64_t now_us)
+{
+    if (controller == NULL ||
+        now_us < controller->last_step_time_us ||
+        UINT64_MAX - now_us < controller->config.startup_delay_us) {
+        return -1;
+    }
+    if (!controller->watchdog_latched) {
+        return 0;
+    }
+
+    controller->watchdog_latched = false;
+    restart_controller(controller, now_us);
+    return 1;
 }

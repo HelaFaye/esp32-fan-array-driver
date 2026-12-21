@@ -73,6 +73,7 @@ The prior MCPWM capture/PWM implementation is not used by the V1 application. It
 | GPIO timestamp ISR + 2 ms software edge guard | Implemented in source | ESP-IDF build passed; electrical noise behavior unmeasured |
 | Core 1 control task / Core 0 reservation | Integrated | Firmware build passed; no inter-core transport endpoint yet |
 | USB Serial/JTAG application console | Integrated | QEMU boot smoke now captures the application log |
+| Watchdog latch vs. new setpoint | Fixed 2026-12-21 (`fix/watchdog-latch-local-clear`, issue #3) | `fan_controller_set_target()` cleared `watchdog_latched`, so any setpoint (including a future remote one) left the fallback state. A latched controller now only stores the setpoint; the local `fan_controller_clear_watchdog()` clears the latch and restarts startup. The updated native test fails on the old controller and passes on the fix; nothing calls the clear function yet, so the local recovery policy (button, reboot, console) is still undecided |
 | SuperMini GPIO carrier profile | Proposed only | GPIO4–7 PWM and GPIO8–11 tach; exact board revision and continuity not verified |
 | 12 V carrier, PD, buffers and per-port protection | Not implemented | Hardware/BOM/electrical review required |
 | Fan-hub SPI application protocol | V1 frame envelope and first implemented payload schemas documented | 64-byte frame, two-phase request/read turnaround, CRC-16/CCITT-FALSE, HELLO/GET_STATUS/SET_TARGETS/SET_LEASE/TIME_EXCHANGE layouts, capabilities and status rules; codec CI passed run #54 |

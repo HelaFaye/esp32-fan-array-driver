@@ -210,9 +210,16 @@ static void test_tach_timeout_recovery_and_watchdog(void)
           "update-gap watchdog latches");
     CHECK(fan_controller_step(&f, 750000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
           "watchdog remains latched");
-    CHECK(fan_controller_set_target(&f, 2500u, 750000u) == 0, "new setpoint resets watchdog");
+    CHECK(fan_controller_set_target(&f, 2500u, 750000u) == 0, "setpoint accepted while latched");
+    CHECK(fan_controller_step(&f, 760000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "new setpoint does not clear the watchdog latch");
+    CHECK(f.config.target_rpm == 2500u, "setpoint stored while latched");
+    CHECK(fan_controller_clear_watchdog(&f, 770000u) == 1, "local clear releases the latch");
     CHECK(fan_controller_step(&f, 800000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
-          "controller restarts");
+          "controller restarts after local clear");
+    CHECK(fan_controller_clear_watchdog(&f, 810000u) == 0, "clear without a latch is a no-op");
+    CHECK(fan_controller_clear_watchdog(&f, 1000u) == -1, "clear rejects time regression");
+    CHECK(fan_controller_clear_watchdog(NULL, 820000u) == -1, "clear rejects NULL");
 }
 
 int main(void)
