@@ -103,12 +103,21 @@ esp_err_t fan_ledc_apply_duties(
         }
     }
 
+    /*
+     * ledc_set_duty_and_update() needs the LEDC fade service, which this
+     * driver does not install. The Core 1 control task is the only caller,
+     * so the non-thread-safe set/update pair is sufficient.
+     */
     for (uint8_t channel = 0; channel < channel_count; ++channel) {
-        esp_err_t error = ledc_set_duty_and_update(
+        esp_err_t error = ledc_set_duty(
             LEDC_LOW_SPEED_MODE,
             (ledc_channel_t)channel,
-            duty_counts[channel],
-            0);
+            duty_counts[channel]);
+        if (error == ESP_OK) {
+            error = ledc_update_duty(
+                LEDC_LOW_SPEED_MODE,
+                (ledc_channel_t)channel);
+        }
         if (error != ESP_OK) {
             return error;
         }
@@ -134,9 +143,10 @@ esp_err_t fan_ledc_set_frequency(
         frequency_hz > FAN_LEDC_PWM_FREQUENCY_HZ) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* ledc_set_freq() returns esp_err_t (ESP_OK is 0), not a frequency. */
     return ledc_set_freq(
         LEDC_LOW_SPEED_MODE,
         (ledc_timer_t)channel,
-        frequency_hz) == 0u ? ESP_FAIL : ESP_OK;
+        frequency_hz);
 #endif
 }
