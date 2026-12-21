@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "fan_controller.h"
 #include "fan_ledc.h"
@@ -116,6 +117,40 @@ static int init_controllers(uint64_t now_us)
     return 0;
 }
 
+/* Arm the ESP-IDF Task Watchdog for the calling (control) task with
+ * panic-on-timeout. The idle-task checks configured in sdkconfig are kept. */
+static esp_err_t arm_control_task_watchdog(void)
+{
+    uint32_t idle_core_mask = 0u;
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+    idle_core_mask |= 1u << 0;
+#endif
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+    idle_core_mask |= 1u << 1;
+#endif
+    const esp_task_wdt_config_t config = {
+        .timeout_ms = CONFIG_FAN_CONTROLLER_TASK_WDT_TIMEOUT_MS,
+        .idle_core_mask = idle_core_mask,
+        .trigger_panic = true
+    };
+    esp_err_t error = esp_task_wdt_reconfigure(&config);
+    if (error == ESP_ERR_INVALID_STATE) {
+        error = esp_task_wdt_init(&config);
+    }
+    if (error != ESP_OK) {
+        return error;
+    }
+    return esp_task_wdt_add(NULL);
+}
+
+/* A task subscribed to the Task Watchdog must unsubscribe before it is
+ * deleted, or the watchdog fires for a task that no longer exists. */
+static void stop_control_task(void)
+{
+    (void)esp_task_wdt_delete(NULL);
+    vTaskDelete(NULL);
+}
+
 static uint16_t duty_bp_to_ledc(uint16_t duty_bp)
 {
     return (uint16_t)(((uint32_t)duty_bp * FAN_LEDC_DUTY_MAX + 5000u) / 10000u);
@@ -133,18 +168,34 @@ static void controller_core1_task(void *argument)
         return;
     }
 
+    /* Fail closed: without the hang watchdog, outputs are never enabled. */
+    esp_err_t error = arm_control_task_watchdog();
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "task watchdog unavailable (%s); PWM remains off",
+                 esp_err_to_name(error));
+        stop_control_task();
+        return;
+    }
+    ESP_LOGI(TAG, "FAN_CONTROL_TWDT armed timeout_ms=%u panic=1",
+             (unsigned)CONFIG_FAN_CONTROLLER_TASK_WDT_TIMEOUT_MS);
+
     const fan_ledc_config_t ledc = {
         .channel_count = FAN_HUB_MAX_CHANNELS,
         .gpio_num = {
             CONFIG_FAN_LEDC_GPIO_0, CONFIG_FAN_LEDC_GPIO_1,
             CONFIG_FAN_LEDC_GPIO_2, CONFIG_FAN_LEDC_GPIO_3
         },
-        .output_invert = CONFIG_FAN_LEDC_OUTPUT_INVERT
+#ifdef CONFIG_FAN_LEDC_OUTPUT_INVERT
+        .output_invert = true
+#else
+        /* A Kconfig bool set to n defines no macro. */
+        .output_invert = false
+#endif
     };
-    esp_err_t error = fan_ledc_init(&ledc);
+    error = fan_ledc_init(&ledc);
     if (error != ESP_OK) {
         ESP_LOGE(TAG, "LEDC initialization failed: %s", esp_err_to_name(error));
-        vTaskDelete(NULL);
+        stop_control_task();
         return;
     }
 
@@ -161,7 +212,7 @@ static void controller_core1_task(void *argument)
     error = fan_tach_init(&tach);
     if (error != ESP_OK) {
         ESP_LOGE(TAG, "PCNT/GPIO tach initialization failed: %s", esp_err_to_name(error));
-        vTaskDelete(NULL);
+        stop_control_task();
         return;
     }
 
@@ -169,7 +220,7 @@ static void controller_core1_task(void *argument)
     error = fan_ledc_apply_duties(duties, FAN_HUB_MAX_CHANNELS);
     if (error != ESP_OK) {
         ESP_LOGE(TAG, "could not establish zero-duty outputs: %s", esp_err_to_name(error));
-        vTaskDelete(NULL);
+        stop_control_task();
         return;
     }
 
@@ -177,6 +228,10 @@ static void controller_core1_task(void *argument)
     TickType_t wait_ticks = pdMS_TO_TICKS(CONFIG_FAN_CONTROLLER_UPDATE_INTERVAL_MS);
     if (wait_ticks == 0) wait_ticks = 1;
     uint64_t last_log_us = 0u;
+#if CONFIG_FAN_CONTROLLER_TWDT_SELFTEST_HANG
+    const uint64_t selftest_hang_at_us =
+        (uint64_t)esp_timer_get_time() + UINT64_C(3000000);
+#endif
 
     for (;;) {
         fan_tach_edge_t edge;
@@ -235,6 +290,15 @@ static void controller_core1_task(void *argument)
             }
             last_log_us = now_us;
         }
+#if CONFIG_FAN_CONTROLLER_TWDT_SELFTEST_HANG
+        if (now_us >= selftest_hang_at_us) {
+            ESP_LOGW(TAG, "FAN_CONTROL_TWDT_SELFTEST hanging control task");
+            for (;;) {
+                vTaskDelay(portMAX_DELAY);
+            }
+        }
+#endif
+        (void)esp_task_wdt_reset();
         vTaskDelayUntil(&last_wake, wait_ticks);
     }
 }

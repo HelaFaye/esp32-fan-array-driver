@@ -70,8 +70,29 @@ jobs:
         run: |
           chmod +x "$QEMU_XTENSA"
           python3 qemu/check.py "$RUNNER_TEMP/fan-hub-flash.bin" "$RUNNER_TEMP/fan-hub-run"
+      - name: Build controller-enabled QEMU fixture image
+        run: |
+          . "$IDF_PATH/export.sh"
+          B=build-controller-fixture
+          D="sdkconfig.defaults;qemu/sdkconfig.controller-fixture"
+          idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" -D SDKCONFIG_DEFAULTS="$D" set-target esp32s3
+          idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" -D SDKCONFIG_DEFAULTS="$D" build
+          esptool.py --chip esp32s3 merge_bin -o "$RUNNER_TEMP/fan-hub-controller-flash.bin" \
+            --flash_mode dio --flash_size 4MB \
+            0x0 "$B/bootloader/bootloader.bin" \
+            0x8000 "$B/partition_table/partition-table.bin" \
+            0x10000 "$B/fan_array_hub.bin"
+      - name: Boot controller fixture in qemu_esp32 with the control-task watchdog armed
+        env:
+          QEMU_XTENSA: ${{ runner.temp }}/esp-qemu/build/qemu-system-xtensa
+          QEMU_BIOS: ${{ runner.temp }}/esp-qemu/pc-bios
+        run: |
+          python3 qemu/check_controller.py "$RUNNER_TEMP/fan-hub-controller-flash.bin" \
+            "$RUNNER_TEMP/fan-hub-controller-run" run
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: fan-hub-qemu-logs
-          path: ${{ runner.temp }}/fan-hub-run
+          path: |
+            ${{ runner.temp }}/fan-hub-run
+            ${{ runner.temp }}/fan-hub-controller-run

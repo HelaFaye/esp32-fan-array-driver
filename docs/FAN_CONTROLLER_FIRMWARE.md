@@ -64,7 +64,11 @@ State transitions include:
 - **TACH_TIMEOUT:** apply the configured local fallback duty request.
 - **WATCHDOG:** latch the configured fallback request if the control task misses its update deadline by more than the configured watchdog interval.
 
-Changing the target of an active fan (any nonzero target to another nonzero target) is bumpless: state, duty, integral, tach baseline, startup qualification and a pending stagger slot are kept, and the PI loop with its duty slew limit moves to the new target. The phase error is invalidated until the next tach edge. A setpoint does not clear a tach timeout, which recovers only on tach edges. Only a change from or to zero restarts the startup sequence. While the watchdog is latched, a setpoint is stored but does not clear the latch or leave the fallback output; only the local `fan_controller_clear_watchdog()` call clears it and restarts the startup sequence. No remote command path calls it. The fallback duty is only a software output request. An independent hardware fault/power cutoff and thermal overrides remain unimplemented.
+Changing the target of an active fan (any nonzero target to another nonzero target) is bumpless: state, duty, integral, tach baseline, startup qualification and a pending stagger slot are kept, and the PI loop with its duty slew limit moves to the new target. The phase error is invalidated until the next tach edge. A setpoint does not clear a tach timeout, which recovers only on tach edges. Only a change from or to zero restarts the startup sequence. While the watchdog is latched, a setpoint is stored but does not clear the latch or leave the fallback output; only the local `fan_controller_clear_watchdog()` call clears it and restarts the startup sequence. No remote command path calls it. The fallback duty is only a software output request.
+
+The controller's update-gap watchdog runs only when the control task runs. A hung control task is caught by the ESP-IDF Task Watchdog instead: `controller_core1_task` subscribes itself with `CONFIG_FAN_CONTROLLER_TASK_WDT_TIMEOUT_MS` (default 1000 ms) and panic-on-timeout, and feeds it once per loop. A timeout panics and resets the chip rather than leaving LEDC at its last duty. If the subscription fails, the task stops before LEDC is initialized, so outputs are never enabled without it. The panic setting applies to the whole Task Watchdog, including the idle-task checks. What the PWM pins and fans do during and after the reset depends on the board's output stage and is unmeasured; standard 4-pin fans run at full speed when PWM is undriven, but that depends on the buffer and pull resistors.
+
+An independent hardware fault/power cutoff and thermal overrides remain unimplemented.
 
 ## 5. Mechanical phase controller
 
@@ -108,6 +112,6 @@ The current firmware increment does not yet implement:
 
 ## 8. Verification boundary
 
-Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, multiple-interval stable-RPM qualification, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, phase correction direction, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled.
+Native C tests exercise tach-derived RPM, queue-drop edge accounting, startup/stagger/off states, multiple-interval stable-RPM qualification, fixed-point PI, anti-windup, phase wrap/blade-pitch bounds, phase correction direction, tach timeout/recovery and the controller watchdog. CI also builds the ESP32-S3 firmware and boots it in qemu_esp32 with outputs disabled, then builds a controller-enabled QEMU fixture (`qemu/sdkconfig.controller-fixture`, all targets 0 RPM) and checks that the control-task Task Watchdog is armed and fed.
 
 The current qemu_esp32 ESP32-S3 model does not emit LEDC PWM waveforms on output GPIO. Its I2SPI selection model also does not yet expose a fan-hub SPI application endpoint. A successful boot is therefore only firmware integration evidence; it cannot verify 25 kHz duty, fan-hub SPI commands, the fan buffer, tach edges, phase convergence, fan response or acoustic results.

@@ -3,6 +3,7 @@ menu "Fan array local RPM and phase controller"
 config FAN_CONTROLLER_ENABLE
     bool "Enable local four-channel RPM controller"
     depends on FAN_LEDC_OUTPUT_ENABLE && FAN_TACH_ENABLE
+    select ESP_TASK_WDT_EN
     default n
     help
         Enable only after the board GPIO, fan PPR, minimum/maximum RPM,
@@ -177,6 +178,28 @@ config FAN_CONTROLLER_WATCHDOG_TIMEOUT_MS
     range 1 60000
     default 500
     depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TASK_WDT_TIMEOUT_MS
+    int "Control-task hang watchdog: ESP-IDF Task Watchdog timeout (ms)"
+    range 100 10000
+    default 1000
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        The Core 1 control task subscribes to the ESP-IDF Task Watchdog with
+        this timeout and panic-on-timeout, so a hung control task resets the
+        chip instead of leaving LEDC at its last duty. This backs up the
+        controller's own update-gap watchdog, which runs only when the task
+        does. What the PWM outputs do during and after the reset depends on
+        the board's output stage and must be measured.
+config FAN_CONTROLLER_TWDT_SELFTEST_HANG
+    bool "Fault injection: hang the control task after 3 s (QEMU check only)"
+    default n
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        Test-only. Three seconds after the control loop starts, the task stops
+        feeding the Task Watchdog and spins, so qemu/check_controller.py can
+        confirm the watchdog panics and resets. Never enable in a hardware
+        build.
+
 config FAN_CONTROLLER_RECOVERY_HOLD_MS
     int "Tach recovery qualification hold (ms)"
     range 0 10000

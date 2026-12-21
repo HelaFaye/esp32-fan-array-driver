@@ -10,6 +10,7 @@
 | PCNT/GPIO tach build | Four PCNT units, falling-edge counts, 1,000 ns hardware glitch filter, 2,000 µs minimum timestamp edge interval and GPIO ISR timestamp queue | ESP-IDF peripheral integration compiles; not tach electrical validation |
 | ESP-IDF build | ESP32-S3 image against ESP-IDF 5.5.6 | Firmware build compatibility |
 | qemu_esp32 boot smoke | Firmware boots and reports output-disabled hub readiness | CPU/boot/log integration in the pinned emulator |
+| qemu_esp32 controller fixture (`qemu/check_controller.py run`) | A controller-enabled build with the synthetic `qemu/sdkconfig.controller-fixture` profile (all targets 0 RPM) arms the control-task Task Watchdog, runs the control loop through four watchdog periods, and does not panic | Controller build, LEDC/tach init and Task Watchdog subscription in the pinned emulator. Not proof that the watchdog fires: see below |
 | Physical LEDC measurement | Four fan PWM lines measured simultaneously at 25 kHz; duty resolution, jitter, reset state and buffer polarity checked | Actual PWM behavior on the selected carrier |
 | Physical tach measurement | Compare timestamp-derived RPM and PCNT counts against independent tachometer; sweep speed and test filter/noise | Tachometer measurement accuracy for the tested fans |
 | Phase/clock test | Capture timestamp offsets across two I2SPI-selected hubs; test local phase loop, SPI bus contention, request/response jitter, clock drift and master/lease loss; add dedicated FAN_SYNC capture if required | Measured timing error under the tested wired-bus and sync-line conditions |
@@ -18,6 +19,8 @@
 ## Emulator limitations
 
 The pinned qemu_esp32 S3 model can boot the firmware and exercises some emulated peripheral paths, but it does not provide a validated LEDC waveform on output GPIO. QEMU boot success cannot validate 25 kHz PWM timing, 10-bit duty accuracy, 4-channel update skew, PCNT glitch filtering, GPIO ISR latency, tach wiring or fan response.
+
+The pinned Espressif QEMU timer-group model applies `WDTCONFIG0` stage settings only when `CONF_UPDATE_EN` (bit 22) is written. ESP32-S3 has no such bit, and ESP-IDF's S3 HAL never sets it, so on the `esp32s3` machine the MWDT stages stay OFF and neither the Task Watchdog nor the interrupt watchdog can fire. The `hang` mode of `qemu/check_controller.py` (image built with `qemu/sdkconfig.controller-hang-fixture`) therefore fails on the pinned emulator and is not in CI. With a local QEMU build that applies every `WDTCONFIG0` write, it passed on 2026-12-21: the Task Watchdog reported `fan_rt_ctrl (CPU 1)` 1.0 s after the injected hang and panicked, and the `run` mode stayed clean.
 
 The next emulator step is to add/validate LEDC and PCNT register/peripheral models with qtests and GPIO waveform/capture coverage. Until then, firmware-QEMU CI is a build-and-boot gate, not a waveform gate.
 
