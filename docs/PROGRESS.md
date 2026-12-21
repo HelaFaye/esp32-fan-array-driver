@@ -101,6 +101,8 @@ I2SPI is an **optional wired expansion fabric** for remote SPI-capable fan-contr
 
 The optional remote-controller SPI application protocol draft is in `docs/FAN_HUB_SPI_PROTOCOL.md`; the optional I2SPI integration notes are in `docs/I2SPI_INTEGRATION.md`.
 
+`docs/PROTOCOL.md` (the COBS node fanbus) has no implementation since `b8b685b`; it now carries a status note saying so (2026-12-21, issue #6).
+
 ## Optional remote-module response-readiness work
 
 The optional selector-side firmware and emulator work has moved from design-only to executable drafts. It is not a dependency of the directly wired four-port V1 hub:
