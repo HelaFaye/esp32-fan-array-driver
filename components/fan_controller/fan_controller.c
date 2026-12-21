@@ -549,12 +549,31 @@ int fan_controller_set_target(
         return -1;
     }
 
+    const uint32_t previous_target_rpm = controller->config.target_rpm;
     controller->config.target_rpm = target_rpm;
+
     /* A latched watchdog is a local fault: a new setpoint is stored but must
      * not clear the latch or leave the fail-safe output. */
-    if (!controller->watchdog_latched) {
-        restart_controller(controller, now_us);
+    if (controller->watchdog_latched) {
+        return 0;
     }
+
+    /* Retargeting an active fan is bumpless: state, duty, integral, tach
+     * baseline, startup qualification and any pending stagger slot are kept,
+     * and the PI loop with its slew limit moves to the new target. A tach
+     * timeout is likewise not cleared by a setpoint; it recovers on tach
+     * edges. The phase error is relative to the old target period, so it is
+     * invalidated until the next edge. Only a change from or to zero
+     * restarts the startup sequence. */
+    if (previous_target_rpm != 0u && target_rpm != 0u) {
+        if (target_rpm != previous_target_rpm) {
+            controller->phase_error_valid = false;
+            controller->phase_error_us = 0;
+        }
+        return 0;
+    }
+
+    restart_controller(controller, now_us);
     return 0;
 }
 
