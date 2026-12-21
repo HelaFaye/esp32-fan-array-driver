@@ -27,7 +27,9 @@ def main() -> int:
         if "outputs=disabled reason=hardware-profile-pending" not in log:
             raise AssertionError("firmware did not report output hardware gate")
         # Run past the 5 s Task Watchdog timeout in emulated time (heartbeat
-        # uptime >= 10,000 ms), so a watchdog panic would appear in the log.
+        # uptime >= 10,000 ms) and check for panics. The pinned emulator was
+        # observed not to deliver a Task Watchdog trigger (IDLE0 starved for
+        # 35 s, no panic), so this cannot prove the watchdog fires.
         if node.wait_for(r"FAN_HUB_HEARTBEAT uptime_ms=\d{5,}",timeout=120) is None:
             print(node.log()[-8000:],file=sys.stderr); print(node.qemu_output()[-4000:],file=sys.stderr)
             raise AssertionError("firmware did not report a heartbeat past the task-watchdog timeout")
