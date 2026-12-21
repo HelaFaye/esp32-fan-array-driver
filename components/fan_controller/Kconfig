@@ -183,4 +183,27 @@ config FAN_CONTROLLER_RECOVERY_HOLD_MS
     default 50
     depends on FAN_CONTROLLER_ENABLE
 
+config FAN_CONTROLLER_WATCHDOG_RECOVERY_HOLD_MS
+    int "Watchdog automatic recovery hold (ms; 0 keeps the latch)"
+    range 0 60000
+    default 0
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        After the controller watchdog latches, clear it automatically once
+        the control loop has run on schedule for this long, then restart
+        each fan's startup sequence (without its stagger delay). Fallback
+        duty holds until then. 0 keeps the latch until reset. Set together
+        with FAN_CONTROLLER_WATCHDOG_MAX_AUTO_RECOVERIES.
+
+config FAN_CONTROLLER_WATCHDOG_MAX_AUTO_RECOVERIES
+    int "Watchdog automatic recoveries per boot (0 with a 0 ms hold)"
+    range 0 1000
+    default 0
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        Maximum automatic watchdog recoveries per fan per boot. Once used up,
+        a further latch stays until reset, so repeated stalls do not cycle
+        the fans. Must be 0 when the recovery hold is 0, and at least 1
+        otherwise.
+
 endmenu
