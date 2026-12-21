@@ -2,6 +2,8 @@
 
 _Status: software draft, not a released or electrically validated bus standard._
 
+> **Implementation status (2026-12-21):** this node fanbus protocol is a specification only. No branch implements it: the COBS codec, `sim/fanbus.py` and their tests were added in `a08ef9b` and removed in `b8b685b`. The implemented hub transport is the fixed 64-byte, non-COBS [fan-hub SPI protocol](FAN_HUB_SPI_PROTOCOL.md) (`components/fan_hub_spi/`). Do not cite this document as tested behaviour.
+
 ## Stream framing
 
 Protocol v1 uses a delimiter-framed byte stream intended for UART and, provisionally, half-duplex RS-485.
