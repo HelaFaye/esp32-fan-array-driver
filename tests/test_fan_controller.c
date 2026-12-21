@@ -222,6 +222,65 @@ static void test_tach_timeout_recovery_and_watchdog(void)
     CHECK(fan_controller_clear_watchdog(NULL, 820000u) == -1, "clear rejects NULL");
 }
 
+static void test_watchdog_auto_recovery(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    bool stayed_latched = true;
+
+    c.watchdog_recovery_hold_us = 100000u;
+    c.watchdog_max_auto_recoveries = 0u;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "recovery hold without a recovery budget is rejected");
+    c.watchdog_recovery_hold_us = 0u;
+    c.watchdog_max_auto_recoveries = 1u;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "recovery budget without a hold is rejected");
+
+    /* Default 0/0 keeps the latch until a local clear or reset. */
+    c = config();
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "default watchdog controller initializes");
+    CHECK(fan_controller_step(&f, 50000u, &o) == 0, "default normal step");
+    CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "default watchdog latches");
+    for (uint64_t t = 701000u; t <= 3000000u; t += 1000u) {
+        if (fan_controller_step(&f, t, &o) != 0 || o.status != FAN_CONTROLLER_WATCHDOG) {
+            stayed_latched = false;
+        }
+    }
+    CHECK(stayed_latched, "default configuration keeps the watchdog latch permanent");
+
+    /* Opt-in recovery after an on-schedule hold, bounded by a budget. */
+    c.watchdog_recovery_hold_us = 100000u;
+    c.watchdog_max_auto_recoveries = 1u;
+    CHECK(fan_controller_validate_config(&c) == 0, "matched recovery hold and budget accepted");
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "recovering watchdog controller initializes");
+    CHECK(fan_controller_step(&f, 50000u, &o) == 0, "recovering normal step");
+    CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "update-gap watchdog latches with recovery enabled");
+    CHECK(fan_controller_step(&f, 750000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG &&
+          o.commanded_duty_bp == c.fail_safe_duty_bp,
+          "latch and fallback hold until the on-schedule hold elapses");
+    CHECK(fan_controller_step(&f, 1300000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a late step while latched keeps the latch");
+    CHECK(fan_controller_step(&f, 1350000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a late step restarts the on-schedule hold");
+    CHECK(fan_controller_step(&f, 1400000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "latch clears after a full on-schedule hold");
+    CHECK(o.commanded_duty_bp == c.startup_duty_bp,
+          "automatic recovery goes straight to startup duty without a 0% stagger gap");
+    CHECK(f.watchdog_auto_recoveries == 1u, "automatic recovery is counted");
+    CHECK(fan_controller_step(&f, 2000000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a second update gap latches again");
+    CHECK(fan_controller_step(&f, 2100000u, &o) == 0 &&
+          fan_controller_step(&f, 2200000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_WATCHDOG,
+          "an exhausted recovery budget keeps the latch");
+    CHECK(fan_controller_clear_watchdog(&f, 2200000u) == 1,
+          "local clear still releases a latch after the budget is exhausted");
+}
+
 
 static void test_edge_newer_than_step_time_is_not_a_timeout(void)
 {
@@ -330,6 +389,7 @@ int main(void)
     test_phase_modulo_and_blade_pitch_guard();
     test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
+    test_watchdog_auto_recovery();
     test_retarget_is_bumpless();
     test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {

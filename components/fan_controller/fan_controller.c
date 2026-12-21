@@ -54,7 +54,9 @@ int fan_controller_validate_config(const fan_controller_config_t *config)
         config->watchdog_timeout_us <= config->update_interval_us ||
         config->startup_timeout_us < config->startup_hold_us ||
         config->integral_limit_bp > INT16_MAX ||
-        config->maximum_duty_slew_bp_per_s == 0u) {
+        config->maximum_duty_slew_bp_per_s == 0u ||
+        (config->watchdog_recovery_hold_us == 0u) !=
+            (config->watchdog_max_auto_recoveries == 0u)) {
         return -1;
     }
 
@@ -367,6 +369,39 @@ static void run_pi(
     controller->commanded_duty_bp = (uint16_t)raw_duty;
 }
 
+static void restart_controller(fan_controller_t *controller, uint64_t now_us);
+
+/* Called on each step while the watchdog is latched. Returns true when the
+ * latch was cleared automatically and the controller restarted. */
+static bool watchdog_auto_recovered(
+    fan_controller_t *controller,
+    uint64_t now_us,
+    uint64_t elapsed_us)
+{
+    const fan_controller_config_t *config = &controller->config;
+
+    if (elapsed_us > config->watchdog_timeout_us) {
+        /* Still missing deadlines: the on-schedule hold starts over. */
+        controller->watchdog_on_time_since_us = now_us;
+        return false;
+    }
+    if (config->watchdog_recovery_hold_us == 0u ||
+        controller->watchdog_auto_recoveries >=
+            config->watchdog_max_auto_recoveries ||
+        elapsed_since(now_us, controller->watchdog_on_time_since_us) <
+            config->watchdog_recovery_hold_us) {
+        return false;
+    }
+
+    ++controller->watchdog_auto_recoveries;
+    controller->watchdog_latched = false;
+    restart_controller(controller, now_us);
+    /* The fan is already spinning at the fallback duty, so skip the startup
+     * stagger slot: waiting in it would drop the output to 0%. */
+    controller->activation_time_us = now_us;
+    return true;
+}
+
 int fan_controller_step(
     fan_controller_t *controller,
     uint64_t now_us,
@@ -382,7 +417,8 @@ int fan_controller_step(
         now_us - controller->last_step_time_us;
     controller->last_step_time_us = now_us;
 
-    if (controller->watchdog_latched) {
+    if (controller->watchdog_latched &&
+        !watchdog_auto_recovered(controller, now_us, elapsed_us)) {
         set_fail_safe(controller, FAN_CONTROLLER_WATCHDOG);
         fill_output(controller, output);
         return 0;
@@ -390,6 +426,7 @@ int fan_controller_step(
 
     if (elapsed_us > controller->config.watchdog_timeout_us) {
         controller->watchdog_latched = true;
+        controller->watchdog_on_time_since_us = now_us;
         set_fail_safe(controller, FAN_CONTROLLER_WATCHDOG);
         fill_output(controller, output);
         return 0;

@@ -50,6 +50,14 @@ typedef struct {
     uint64_t recovery_hold_us;
     uint64_t update_interval_us;
     uint32_t maximum_duty_slew_bp_per_s;
+
+    /* Optional automatic recovery from a latched controller watchdog. After
+     * the step has run on schedule (no update gap above watchdog_timeout_us)
+     * for watchdog_recovery_hold_us, the latch clears and startup restarts,
+     * at most watchdog_max_auto_recoveries times per controller init. Both
+     * zero keeps the latch until a local clear or reset; set both or neither. */
+    uint64_t watchdog_recovery_hold_us;
+    uint32_t watchdog_max_auto_recoveries;
 } fan_controller_config_t;
 
 typedef struct {
@@ -75,6 +83,8 @@ typedef struct {
     bool have_spinup_detection;
     uint32_t stable_tach_intervals;
     bool watchdog_latched;
+    uint64_t watchdog_on_time_since_us;
+    uint32_t watchdog_auto_recoveries;
     uint64_t slew_remainder;
     uint32_t accepted_tach_intervals;
     uint32_t rejected_tach_edges;

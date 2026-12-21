@@ -114,7 +114,10 @@ static int init_controllers(uint64_t now_us)
             .watchdog_timeout_us = (uint64_t)CONFIG_FAN_CONTROLLER_WATCHDOG_TIMEOUT_MS * 1000u,
             .recovery_hold_us = (uint64_t)CONFIG_FAN_CONTROLLER_RECOVERY_HOLD_MS * 1000u,
             .update_interval_us = (uint64_t)CONFIG_FAN_CONTROLLER_UPDATE_INTERVAL_MS * 1000u,
-            .maximum_duty_slew_bp_per_s = CONFIG_FAN_CONTROLLER_MAX_DUTY_SLEW_BP_PER_S
+            .maximum_duty_slew_bp_per_s = CONFIG_FAN_CONTROLLER_MAX_DUTY_SLEW_BP_PER_S,
+            .watchdog_recovery_hold_us =
+                (uint64_t)CONFIG_FAN_CONTROLLER_WATCHDOG_RECOVERY_HOLD_MS * 1000u,
+            .watchdog_max_auto_recoveries = CONFIG_FAN_CONTROLLER_WATCHDOG_MAX_AUTO_RECOVERIES
         };
         if (fan_controller_init(&s_fans[i], &config, now_us) != 0) {
             ESP_LOGE(TAG, "invalid characterized controller profile on fan %u", (unsigned)i);
