@@ -1,0 +1,18 @@
+# COMPILE-ONLY CI FIXTURE. NOT A HARDWARE OR FAN PROFILE.
+#
+# Layered on top of sdkconfig.defaults by the firmware-qemu CI job to compile
+# every optional fan feature, so code that only builds when a feature is on
+# (for example a disabled bool option used as a value) is caught before
+# hardware bring-up. This configuration is never flashed or booted.
+#
+# Controller characterization values stay at their zero Kconfig defaults, which
+# fan_controller_validate_config() rejects at runtime, so this image would keep
+# PWM off even if it were run.
+CONFIG_FAN_LEDC_OUTPUT_ENABLE=y
+CONFIG_FAN_TACH_ENABLE=y
+CONFIG_FAN_CONTROLLER_ENABLE=y
+CONFIG_FAN_PWM_OUTPUT_ENABLE=y
+# The MCPWM backend divides by this value as a compile-time constant, so it must
+# be nonzero to compile. 25 kHz matches the frequency the LEDC backend already
+# hard-codes (FAN_LEDC_PWM_FREQUENCY_HZ); it is not a validated fan setting.
+CONFIG_FAN_PWM_FREQUENCY_HZ=25000
