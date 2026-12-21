@@ -251,6 +251,76 @@ static void test_edge_newer_than_step_time_is_not_a_timeout(void)
           "starting fan is not declared tach-timed-out");
 }
 
+static void running_fan(fan_controller_t *f, fan_controller_output_t *o)
+{
+    fan_controller_config_t c = config();
+    c.startup_hold_us = 20000u;
+    (void)fan_controller_init(f, &c, 1000u);
+    (void)fan_controller_step(f, 201000u, o);
+    (void)fan_controller_observe_tach_edge(f, 100u, 210000u);
+    (void)fan_controller_observe_tach_edge(f, 102u, 235000u);
+    (void)fan_controller_observe_tach_edge(f, 104u, 260000u);
+    (void)fan_controller_step(f, 261000u, o);
+}
+
+static void test_retarget_is_bumpless(void)
+{
+    fan_controller_t f;
+    fan_controller_output_t o;
+
+    running_fan(&f, &o);
+    CHECK(o.status == FAN_CONTROLLER_RUNNING, "fixture fan is running");
+    (void)fan_controller_observe_tach_edge(&f, 106u, 285000u);
+    CHECK(fan_controller_step(&f, 286000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING,
+          "running PI step");
+    const uint16_t duty_before = o.commanded_duty_bp;
+    const int32_t integral_before = f.integral_duty_bp;
+    fan_controller_t unchanged = f;
+    fan_controller_output_t unchanged_o;
+    CHECK(fan_controller_set_target(&f, 2600u, 287000u) == 0, "running fan accepts new target");
+    CHECK(f.status == FAN_CONTROLLER_RUNNING && f.commanded_duty_bp == duty_before &&
+          f.integral_duty_bp == integral_before && f.have_tach_baseline,
+          "retarget keeps running state, duty, integral and tach baseline");
+    CHECK(fan_controller_step(&f, 288000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING &&
+          o.target_rpm == 2600u, "next step stays running at the new target");
+    CHECK(fan_controller_step(&unchanged, 288000u, &unchanged_o) == 0 &&
+          o.commanded_duty_bp >= unchanged_o.commanded_duty_bp,
+          "higher target commands at least the duty of an unchanged controller");
+    CHECK(o.commanded_duty_bp + 20u >= duty_before && o.commanded_duty_bp <= duty_before + 20u,
+          "duty change across the retarget is slew limited");
+    CHECK(fan_controller_observe_tach_edge(&f, 108u, 310000u) == 1 && f.measured_rpm == 2400u,
+          "tach baseline survives retarget");
+
+    running_fan(&f, &o);
+    CHECK(fan_controller_set_target(&f, 0u, 262000u) == 0 &&
+          fan_controller_step(&f, 263000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_OFF && o.commanded_duty_bp == 0u,
+          "zero target still turns the fan off");
+    CHECK(fan_controller_set_target(&f, 2400u, 264000u) == 0 &&
+          fan_controller_step(&f, 265000u, &o) == 0 && o.status == FAN_CONTROLLER_OFF,
+          "start from zero waits out the startup delay");
+    CHECK(fan_controller_step(&f, 465000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "start from zero repeats startup qualification");
+
+    fan_controller_config_t c = config();
+    CHECK(fan_controller_init(&f, &c, 0u) == 0 &&
+          fan_controller_step(&f, 210000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "fan starting");
+    CHECK(fan_controller_set_target(&f, 2000u, 220000u) == 0 &&
+          fan_controller_step(&f, 221000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING &&
+          o.commanded_duty_bp == c.startup_duty_bp,
+          "retarget during startup keeps the startup boost");
+    for (uint64_t t = 300000u; t <= 1800000u; t += 100000u) {
+        (void)fan_controller_step(&f, t, &o);
+    }
+    CHECK(o.status == FAN_CONTROLLER_TACH_TIMEOUT, "startup without tach times out");
+    CHECK(fan_controller_set_target(&f, 2400u, 1801000u) == 0 &&
+          fan_controller_step(&f, 1802000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_TACH_TIMEOUT && o.commanded_duty_bp == c.fail_safe_duty_bp,
+          "new setpoint does not clear a tach timeout");
+    CHECK(fan_controller_set_target(&f, 200u, 1803000u) == -1, "below-minimum target rejected");
+}
+
 int main(void)
 {
     test_startup_stagger_and_rpm();
@@ -260,6 +330,7 @@ int main(void)
     test_phase_modulo_and_blade_pitch_guard();
     test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
+    test_retarget_is_bumpless();
     test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {
         fprintf(stderr, "%u controller tests failed\n", failures);

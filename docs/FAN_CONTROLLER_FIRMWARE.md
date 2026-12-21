@@ -64,7 +64,7 @@ State transitions include:
 - **TACH_TIMEOUT:** apply the configured local fallback duty request.
 - **WATCHDOG:** latch the configured fallback request if the control task misses its update deadline by more than the configured watchdog interval.
 
-A new explicit setpoint resets the startup sequence. While the watchdog is latched, a setpoint is stored but does not clear the latch or leave the fallback output; only the local `fan_controller_clear_watchdog()` call clears it and restarts the startup sequence. No remote command path calls it. The fallback duty is only a software output request. An independent hardware fault/power cutoff and thermal overrides remain unimplemented.
+Changing the target of an active fan (any nonzero target to another nonzero target) is bumpless: state, duty, integral, tach baseline, startup qualification and a pending stagger slot are kept, and the PI loop with its duty slew limit moves to the new target. The phase error is invalidated until the next tach edge. A setpoint does not clear a tach timeout, which recovers only on tach edges. Only a change from or to zero restarts the startup sequence. While the watchdog is latched, a setpoint is stored but does not clear the latch or leave the fallback output; only the local `fan_controller_clear_watchdog()` call clears it and restarts the startup sequence. No remote command path calls it. The fallback duty is only a software output request. An independent hardware fault/power cutoff and thermal overrides remain unimplemented.
 
 ## 5. Mechanical phase controller
 
