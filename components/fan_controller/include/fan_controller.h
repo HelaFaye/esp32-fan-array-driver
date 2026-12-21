@@ -111,6 +111,12 @@ int fan_controller_set_target(
     fan_controller_t *controller,
     uint32_t target_rpm,
     uint64_t now_us);
+/* Local-only recovery from a latched controller watchdog. Returns 1 when a
+ * latch was cleared and the startup sequence restarted, 0 when no latch was
+ * set, and -1 on invalid input. Remote command paths must not call this. */
+int fan_controller_clear_watchdog(
+    fan_controller_t *controller,
+    uint64_t now_us);
 
 #ifdef __cplusplus
 }
