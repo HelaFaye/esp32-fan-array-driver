@@ -223,6 +223,10 @@ static void controller_core1_task(void *argument)
     uint32_t ledc_update_failures = 0u;
     uint32_t ledc_fallback_failures = 0u;
     esp_err_t last_ledc_error = ESP_OK;
+#if CONFIG_FAN_CONTROLLER_TWDT_SELFTEST_HANG
+    const uint64_t selftest_hang_at_us =
+        (uint64_t)esp_timer_get_time() + UINT64_C(3000000);
+#endif
 
     for (;;) {
         fan_tach_edge_t edge;
@@ -273,6 +277,14 @@ static void controller_core1_task(void *argument)
             portEXIT_CRITICAL(&s_telemetry_mux);
             last_publish_us = now_us;
         }
+#if CONFIG_FAN_CONTROLLER_TWDT_SELFTEST_HANG
+        if (now_us >= selftest_hang_at_us) {
+            ESP_LOGW(TAG, "FAN_CONTROL_TWDT_SELFTEST hanging control task");
+            for (;;) {
+                vTaskDelay(portMAX_DELAY);
+            }
+        }
+#endif
         if (task_wdt_subscribed) {
             (void)esp_task_wdt_reset();
         }
