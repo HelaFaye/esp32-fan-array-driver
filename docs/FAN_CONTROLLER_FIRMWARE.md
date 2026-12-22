@@ -11,7 +11,7 @@ The original plan separates the two ESP32-S3 cores:
 - Core 0 is reserved for the future fan-hub SPI-slave protocol, USB-C commands, I2SPI command leases, NVS fan curves and temperature/sensor housekeeping.
 - Core 1 runs the real-time fan controller and tach edge processing.
 
-The current application pins its controller task to Core 1. The GPIO interrupt service is installed from that task so its interrupt service is allocated to the same core during initialization. Core 0 currently idles; the future fan-hub SPI-slave protocol and host/curve/sensor work belong there.
+The current application pins its controller task to Core 1. The GPIO interrupt service is installed from that task so its interrupt service is allocated to the same core during initialization. The Core 1 loop does no console logging and no PCNT driver calls. Once a second it copies its outputs, LEDC duties and error counters into a shared snapshot inside a short critical section. Core 0 checks for a new snapshot every 100 ms and logs the `FAN_CONTROL`, `PCNT_1S` and error lines, reading and clearing the PCNT counters itself. Loop errors (controller time error, LEDC update and fallback failures) are counted, not logged per iteration, and Core 0 reports each increase. Core 0 also logs `FAN_HUB_HEARTBEAT` every 5 s; the future fan-hub SPI-slave protocol and host/curve/sensor work belong there too.
 
 The intended controller period is 1 ms (1 kHz). `sdkconfig.defaults` requests a 1 kHz FreeRTOS tick; the application uses `vTaskDelayUntil`. This is the scheduling target, not a measured worst-case execution/jitter guarantee. Core affinity and hardware offload reduce contention but do not prove zero interrupt latency.
 
