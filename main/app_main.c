@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "fan_controller.h"
 #include "fan_ledc.h"
@@ -184,6 +185,18 @@ static void controller_core1_task(void *argument)
         return;
     }
 
+    /* Subscribe to the ESP-IDF Task Watchdog only now: the init-failure paths
+       above delete this task, and a deleted subscribed task would itself trip
+       the watchdog. With CONFIG_ESP_TASK_WDT_PANIC a hang here resets the
+       chip instead of leaving LEDC at its last duty. The controller's own
+       update-gap watchdog still covers stalls that end. */
+    error = esp_task_wdt_add(NULL);
+    const bool task_wdt_subscribed = error == ESP_OK;
+    if (!task_wdt_subscribed) {
+        ESP_LOGE(TAG, "task watchdog subscription failed (%s); a hang will not reset the chip",
+                 esp_err_to_name(error));
+    }
+
     TickType_t last_wake = xTaskGetTickCount();
     TickType_t wait_ticks = pdMS_TO_TICKS(CONFIG_FAN_CONTROLLER_UPDATE_INTERVAL_MS);
     if (wait_ticks == 0) wait_ticks = 1;
@@ -246,6 +259,9 @@ static void controller_core1_task(void *argument)
             }
             last_log_us = now_us;
         }
+        if (task_wdt_subscribed) {
+            (void)esp_task_wdt_reset();
+        }
         vTaskDelayUntil(&last_wake, wait_ticks);
     }
 }
@@ -283,8 +299,12 @@ void app_main(void)
     ESP_LOGW(TAG, "FAN_HUB_READY channels=4 outputs=disabled reason=hardware-profile-pending");
 #endif
 
-    /* app_main stays on Core 0; Wi-Fi/ESP-NOW and host protocol work belongs here. */
+    /* app_main stays on Core 0; Wi-Fi/ESP-NOW and host protocol work belongs here.
+       The heartbeat shows Core 0 is alive and gives the QEMU smoke test an
+       emulated-time marker past the task-watchdog timeout. */
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        ESP_LOGI(TAG, "FAN_HUB_HEARTBEAT uptime_ms=%" PRIu64,
+                 (uint64_t)esp_timer_get_time() / UINT64_C(1000));
     }
 }
