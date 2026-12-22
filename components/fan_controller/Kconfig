@@ -3,7 +3,6 @@ menu "Fan array local RPM and phase controller"
 config FAN_CONTROLLER_ENABLE
     bool "Enable local four-channel RPM controller"
     depends on FAN_LEDC_OUTPUT_ENABLE && FAN_TACH_ENABLE
-    select ESP_TASK_WDT_EN
     default n
     help
         Enable only after the board GPIO, fan PPR, minimum/maximum RPM,
@@ -178,32 +177,33 @@ config FAN_CONTROLLER_WATCHDOG_TIMEOUT_MS
     range 1 60000
     default 500
     depends on FAN_CONTROLLER_ENABLE
-config FAN_CONTROLLER_TASK_WDT_TIMEOUT_MS
-    int "Control-task hang watchdog: ESP-IDF Task Watchdog timeout (ms)"
-    range 100 10000
-    default 1000
-    depends on FAN_CONTROLLER_ENABLE
-    help
-        The Core 1 control task subscribes to the ESP-IDF Task Watchdog with
-        this timeout and panic-on-timeout, so a hung control task resets the
-        chip instead of leaving LEDC at its last duty. This backs up the
-        controller's own update-gap watchdog, which runs only when the task
-        does. What the PWM outputs do during and after the reset depends on
-        the board's output stage and must be measured.
-config FAN_CONTROLLER_TWDT_SELFTEST_HANG
-    bool "Fault injection: hang the control task after 3 s (QEMU check only)"
-    default n
-    depends on FAN_CONTROLLER_ENABLE
-    help
-        Test-only. Three seconds after the control loop starts, the task stops
-        feeding the Task Watchdog and spins, so qemu/check_controller.py can
-        confirm the watchdog panics and resets. Never enable in a hardware
-        build.
-
 config FAN_CONTROLLER_RECOVERY_HOLD_MS
     int "Tach recovery qualification hold (ms)"
     range 0 10000
     default 50
     depends on FAN_CONTROLLER_ENABLE
+
+config FAN_CONTROLLER_WATCHDOG_RECOVERY_HOLD_MS
+    int "Watchdog automatic recovery hold (ms; 0 keeps the latch)"
+    range 0 60000
+    default 0
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        After the controller watchdog latches, clear it automatically once
+        the control loop has run on schedule for this long, then restart
+        each fan's startup sequence (without its stagger delay). Fallback
+        duty holds until then. 0 keeps the latch until reset. Set together
+        with FAN_CONTROLLER_WATCHDOG_MAX_AUTO_RECOVERIES.
+
+config FAN_CONTROLLER_WATCHDOG_MAX_AUTO_RECOVERIES
+    int "Watchdog automatic recoveries per boot (0 with a 0 ms hold)"
+    range 0 1000
+    default 0
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        Maximum automatic watchdog recoveries per fan per boot. Once used up,
+        a further latch stays until reset, so repeated stalls do not cycle
+        the fans. Must be 0 when the recovery hold is 0, and at least 1
+        otherwise.
 
 endmenu

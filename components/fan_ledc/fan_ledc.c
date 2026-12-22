@@ -143,7 +143,8 @@ esp_err_t fan_ledc_set_frequency(
         frequency_hz > FAN_LEDC_PWM_FREQUENCY_HZ) {
         return ESP_ERR_INVALID_ARG;
     }
-    /* ledc_set_freq() returns esp_err_t (ESP_OK is 0), not a frequency. */
+    /* ledc_set_freq() returns esp_err_t (ESP_OK == 0), not the applied
+       frequency; an unreachable divider is reported as an error. */
     return ledc_set_freq(
         LEDC_LOW_SPEED_MODE,
         (ledc_timer_t)channel,

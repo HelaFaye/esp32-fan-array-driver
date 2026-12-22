@@ -1,7 +1,7 @@
 # QEMU/CI FIXTURE ONLY. NOT A CHARACTERIZED FAN PROFILE. NEVER FLASH TO HARDWARE.
 #
 # Enables the Core 1 control task so qemu/check_controller.py can boot it and
-# check the control-task Task Watchdog. Profile values are the synthetic ones
+# check that the control task runs. Profile values are the synthetic ones
 # from tests/test_fan_controller.c. Every target is 0 RPM, so the controller
 # commands zero duty throughout.
 CONFIG_FAN_LEDC_OUTPUT_ENABLE=y

@@ -26,7 +26,15 @@ def main() -> int:
         if phases!=expected: raise AssertionError(f"phase plan mismatch: {phases!r} != {expected!r}")
         if "outputs=disabled reason=hardware-profile-pending" not in log:
             raise AssertionError("firmware did not report output hardware gate")
-        if re.search(r"Guru Meditation|Backtrace:|assert failed",log,re.IGNORECASE):
+        # Run past the 5 s Task Watchdog timeout in emulated time (heartbeat
+        # uptime >= 10,000 ms) and check for panics. The pinned emulator was
+        # observed not to deliver a Task Watchdog trigger (IDLE0 starved for
+        # 35 s, no panic), so this cannot prove the watchdog fires.
+        if node.wait_for(r"FAN_HUB_HEARTBEAT uptime_ms=\d{5,}",timeout=120) is None:
+            print(node.log()[-8000:],file=sys.stderr); print(node.qemu_output()[-4000:],file=sys.stderr)
+            raise AssertionError("firmware did not report a heartbeat past the task-watchdog timeout")
+        log=node.log()
+        if re.search(r"Guru Meditation|Backtrace:|assert failed|Task watchdog got triggered",log,re.IGNORECASE):
             raise AssertionError("firmware reported panic or assertion")
         print("ESP32-S3 fan hub QEMU boot smoke test passed")
         print("\n".join(log.splitlines()[-30:])); return 0

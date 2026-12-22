@@ -70,25 +70,44 @@ jobs:
         run: |
           chmod +x "$QEMU_XTENSA"
           python3 qemu/check.py "$RUNNER_TEMP/fan-hub-flash.bin" "$RUNNER_TEMP/fan-hub-run"
+      - name: Compile ESP32-S3 firmware with all fan features enabled
+        # Compile-only: catches code that builds only when optional fan features
+        # are on. The image is not flashed or booted; see ci/sdkconfig.all-features.
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B "$RUNNER_TEMP/build-all-features" \
+            -D IDF_TARGET=esp32s3 \
+            -D SDKCONFIG="$RUNNER_TEMP/sdkconfig.all-features" \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;ci/sdkconfig.all-features" \
+            build
+          # Fail if Kconfig dependencies silently switched any feature off.
+          enabled=$(grep -cE '^CONFIG_FAN_(LEDC_OUTPUT|TACH|CONTROLLER|PWM_OUTPUT)_ENABLE=y$' \
+            "$RUNNER_TEMP/sdkconfig.all-features")
+          echo "fan features enabled: $enabled of 4"
+          test "$enabled" -eq 4
       - name: Build controller-enabled QEMU fixture image
         run: |
           . "$IDF_PATH/export.sh"
-          B=build-controller-fixture
-          D="sdkconfig.defaults;qemu/sdkconfig.controller-fixture"
-          idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" -D SDKCONFIG_DEFAULTS="$D" set-target esp32s3
-          idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" -D SDKCONFIG_DEFAULTS="$D" build
+          B="$RUNNER_TEMP/build-controller-fixture"
+          idf.py -B "$B" \
+            -D IDF_TARGET=esp32s3 \
+            -D SDKCONFIG="$RUNNER_TEMP/sdkconfig.controller-fixture" \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;qemu/sdkconfig.controller-fixture" \
+            build
           esptool.py --chip esp32s3 merge_bin -o "$RUNNER_TEMP/fan-hub-controller-flash.bin" \
             --flash_mode dio --flash_size 4MB \
             0x0 "$B/bootloader/bootloader.bin" \
             0x8000 "$B/partition_table/partition-table.bin" \
             0x10000 "$B/fan_array_hub.bin"
-      - name: Boot controller fixture in qemu_esp32 with the control-task watchdog armed
+      - name: Boot controller fixture in qemu_esp32
+        # Boots the Core 1 control task (all targets 0 RPM) and checks LEDC/tach
+        # init, the Task Watchdog subscription and a clean run past its timeout.
         env:
           QEMU_XTENSA: ${{ runner.temp }}/esp-qemu/build/qemu-system-xtensa
           QEMU_BIOS: ${{ runner.temp }}/esp-qemu/pc-bios
         run: |
           python3 qemu/check_controller.py "$RUNNER_TEMP/fan-hub-controller-flash.bin" \
-            "$RUNNER_TEMP/fan-hub-controller-run" run
+            "$RUNNER_TEMP/fan-hub-controller-run"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
