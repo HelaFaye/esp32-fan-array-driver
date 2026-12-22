@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "esp_err.h"
 #include "esp_log.h"
@@ -128,6 +129,22 @@ static int init_controllers(uint64_t now_us)
     return 0;
 }
 
+/* Telemetry handed from the Core 1 control loop to Core 0, which does all the
+   periodic logging. Core 1 only copies a snapshot here once per second inside
+   a short critical section: no console output, driver calls or blocking. */
+typedef struct {
+    uint32_t sequence; /* 0 until the first publish */
+    fan_controller_output_t output[FAN_HUB_MAX_CHANNELS];
+    uint16_t ledc_duty[FAN_HUB_MAX_CHANNELS];
+    uint32_t controller_time_errors;
+    uint32_t ledc_update_failures;
+    uint32_t ledc_fallback_failures;
+    esp_err_t last_ledc_error;
+} fan_hub_telemetry_t;
+
+static fan_hub_telemetry_t s_telemetry;
+static portMUX_TYPE s_telemetry_mux = portMUX_INITIALIZER_UNLOCKED;
+
 static uint16_t duty_bp_to_ledc(uint16_t duty_bp)
 {
     return (uint16_t)(((uint32_t)duty_bp * FAN_LEDC_DUTY_MAX + 5000u) / 10000u);
@@ -200,11 +217,15 @@ static void controller_core1_task(void *argument)
     TickType_t last_wake = xTaskGetTickCount();
     TickType_t wait_ticks = pdMS_TO_TICKS(CONFIG_FAN_CONTROLLER_UPDATE_INTERVAL_MS);
     if (wait_ticks == 0) wait_ticks = 1;
-    uint64_t last_log_us = 0u;
+    uint64_t last_publish_us = 0u;
+    fan_controller_output_t outputs[FAN_HUB_MAX_CHANNELS] = {0};
+    uint32_t controller_time_errors = 0u;
+    uint32_t ledc_update_failures = 0u;
+    uint32_t ledc_fallback_failures = 0u;
+    esp_err_t last_ledc_error = ESP_OK;
 
     for (;;) {
         fan_tach_edge_t edge;
-        fan_controller_output_t output;
 
         while (fan_tach_read_edge(&edge)) {
             if (edge.channel < FAN_HUB_MAX_CHANNELS) {
@@ -217,53 +238,98 @@ static void controller_core1_task(void *argument)
         const uint64_t now_us = (uint64_t)esp_timer_get_time();
 
         for (uint8_t channel = 0; channel < FAN_HUB_MAX_CHANNELS; ++channel) {
-            if (fan_controller_step(&s_fans[channel], now_us, &output) != 0) {
-                ESP_LOGE(TAG, "controller time error on fan %u", (unsigned)channel);
+            if (fan_controller_step(&s_fans[channel], now_us, &outputs[channel]) != 0) {
+                ++controller_time_errors;
                 duties[channel] = duty_bp_to_ledc(CONFIG_FAN_CONTROLLER_FAIL_SAFE_DUTY_BP);
                 continue;
             }
-            duties[channel] = duty_bp_to_ledc(output.commanded_duty_bp);
-
-            if (now_us - last_log_us >= UINT64_C(1000000)) {
-                ESP_LOGI(TAG,
-                    "FAN_CONTROL ch=%u status=%u target=%" PRIu32
-                    " rpm=%" PRIu32 " tach_valid=%u phase_us=%" PRId32
-                    " phase_valid=%u duty_bp=%u ledc=%u",
-                    (unsigned)channel, (unsigned)output.status,
-                    output.target_rpm, output.measured_rpm,
-                    output.measured_rpm_valid ? 1u : 0u,
-                    output.phase_error_us, output.phase_error_valid ? 1u : 0u,
-                    (unsigned)output.commanded_duty_bp,
-                    (unsigned)duties[channel]);
-            }
+            duties[channel] = duty_bp_to_ledc(outputs[channel].commanded_duty_bp);
         }
 
         error = fan_ledc_apply_duties(duties, FAN_HUB_MAX_CHANNELS);
         if (error != ESP_OK) {
-            ESP_LOGE(TAG, "LEDC duty update failed (%s); attempting configured fallback",
-                     esp_err_to_name(error));
+            ++ledc_update_failures;
+            last_ledc_error = error;
             for (uint8_t channel = 0; channel < FAN_HUB_MAX_CHANNELS; ++channel) {
                 duties[channel] = duty_bp_to_ledc(CONFIG_FAN_CONTROLLER_FAIL_SAFE_DUTY_BP);
             }
             error = fan_ledc_apply_duties(duties, FAN_HUB_MAX_CHANNELS);
             if (error != ESP_OK) {
-                ESP_LOGE(TAG, "fallback LEDC update failed: %s", esp_err_to_name(error));
+                ++ledc_fallback_failures;
+                last_ledc_error = error;
             }
         }
 
-        if (now_us - last_log_us >= UINT64_C(1000000)) {
-            int32_t pulse_counts[FAN_HUB_MAX_CHANNELS] = {0};
-            if (fan_tach_read_counts(pulse_counts) == ESP_OK) {
-                ESP_LOGI(TAG, "PCNT_1S falling_edges=[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
-                         pulse_counts[0], pulse_counts[1], pulse_counts[2], pulse_counts[3]);
-            }
-            last_log_us = now_us;
+        /* Hand the latest state to Core 0 for logging; never log from here. */
+        if (now_us - last_publish_us >= UINT64_C(1000000)) {
+            portENTER_CRITICAL(&s_telemetry_mux);
+            ++s_telemetry.sequence;
+            memcpy(s_telemetry.output, outputs, sizeof(outputs));
+            memcpy(s_telemetry.ledc_duty, duties, sizeof(duties));
+            s_telemetry.controller_time_errors = controller_time_errors;
+            s_telemetry.ledc_update_failures = ledc_update_failures;
+            s_telemetry.ledc_fallback_failures = ledc_fallback_failures;
+            s_telemetry.last_ledc_error = last_ledc_error;
+            portEXIT_CRITICAL(&s_telemetry_mux);
+            last_publish_us = now_us;
         }
         if (task_wdt_subscribed) {
             (void)esp_task_wdt_reset();
         }
         vTaskDelayUntil(&last_wake, wait_ticks);
     }
+}
+
+/* Core 0: log each new Core 1 telemetry snapshot. Returns quickly when there
+   is none, including when the controller task never started. */
+static void log_controller_telemetry(void)
+{
+    static uint32_t last_sequence;
+    static fan_hub_telemetry_t previous;
+    fan_hub_telemetry_t snapshot;
+
+    portENTER_CRITICAL(&s_telemetry_mux);
+    snapshot = s_telemetry;
+    portEXIT_CRITICAL(&s_telemetry_mux);
+    if (snapshot.sequence == 0u || snapshot.sequence == last_sequence) {
+        return;
+    }
+    last_sequence = snapshot.sequence;
+
+    for (uint8_t channel = 0; channel < FAN_HUB_MAX_CHANNELS; ++channel) {
+        const fan_controller_output_t *output = &snapshot.output[channel];
+        ESP_LOGI(TAG,
+            "FAN_CONTROL ch=%u status=%u target=%" PRIu32
+            " rpm=%" PRIu32 " tach_valid=%u phase_us=%" PRId32
+            " phase_valid=%u duty_bp=%u ledc=%u",
+            (unsigned)channel, (unsigned)output->status,
+            output->target_rpm, output->measured_rpm,
+            output->measured_rpm_valid ? 1u : 0u,
+            output->phase_error_us, output->phase_error_valid ? 1u : 0u,
+            (unsigned)output->commanded_duty_bp,
+            (unsigned)snapshot.ledc_duty[channel]);
+    }
+
+    /* A published snapshot means fan_tach_init() completed on Core 1. */
+    int32_t pulse_counts[FAN_HUB_MAX_CHANNELS] = {0};
+    if (fan_tach_read_counts(pulse_counts) == ESP_OK) {
+        ESP_LOGI(TAG, "PCNT_1S falling_edges=[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
+                 pulse_counts[0], pulse_counts[1], pulse_counts[2], pulse_counts[3]);
+    }
+
+    if (snapshot.controller_time_errors != previous.controller_time_errors) {
+        ESP_LOGE(TAG, "controller time errors: +%" PRIu32 " (total %" PRIu32 "); fallback duty applied",
+                 snapshot.controller_time_errors - previous.controller_time_errors,
+                 snapshot.controller_time_errors);
+    }
+    if (snapshot.ledc_update_failures != previous.ledc_update_failures ||
+        snapshot.ledc_fallback_failures != previous.ledc_fallback_failures) {
+        ESP_LOGE(TAG, "LEDC duty update failures: total %" PRIu32 ", fallback failures: total %" PRIu32
+                 " (last %s)",
+                 snapshot.ledc_update_failures, snapshot.ledc_fallback_failures,
+                 esp_err_to_name(snapshot.last_ledc_error));
+    }
+    previous = snapshot;
 }
 #endif
 
@@ -300,11 +366,19 @@ void app_main(void)
 #endif
 
     /* app_main stays on Core 0; Wi-Fi/ESP-NOW and host protocol work belongs here.
-       The heartbeat shows Core 0 is alive and gives the QEMU smoke test an
+       It also does all periodic logging for the Core 1 controller. The
+       heartbeat shows Core 0 is alive and gives the QEMU smoke test an
        emulated-time marker past the task-watchdog timeout. */
+    uint64_t next_heartbeat_us = (uint64_t)esp_timer_get_time() + UINT64_C(5000000);
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        ESP_LOGI(TAG, "FAN_HUB_HEARTBEAT uptime_ms=%" PRIu64,
-                 (uint64_t)esp_timer_get_time() / UINT64_C(1000));
+        vTaskDelay(pdMS_TO_TICKS(100));
+#if CONFIG_FAN_CONTROLLER_ENABLE
+        log_controller_telemetry();
+#endif
+        const uint64_t now_us = (uint64_t)esp_timer_get_time();
+        if (now_us >= next_heartbeat_us) {
+            ESP_LOGI(TAG, "FAN_HUB_HEARTBEAT uptime_ms=%" PRIu64, now_us / UINT64_C(1000));
+            next_heartbeat_us += UINT64_C(5000000);
+        }
     }
 }
