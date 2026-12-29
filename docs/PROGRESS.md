@@ -125,7 +125,7 @@ I2SPI is an **optional wired expansion fabric** for remote SPI-capable fan-contr
 
 The optional remote-controller SPI application protocol draft is in `docs/FAN_HUB_SPI_PROTOCOL.md`; the optional I2SPI integration notes are in `docs/I2SPI_INTEGRATION.md`.
 
-`docs/PROTOCOL.md` (the COBS node fanbus) has no implementation since `b8b685b`; it now carries a status note saying so (2026-12-21, issue #6).
+`docs/PROTOCOL.md` (the COBS node fanbus) has no implementation since `b8b685b`; it now carries a status note saying so (2026-12-21, issue #6). The `AGENTS.md` project rule that still described the deterministic virtual-node harness now uses the corrected wording from `main` (#8), covering the host-native protocol and controller tests that exist (2026-12-29).
 
 ## Optional remote-module response-readiness work
 
