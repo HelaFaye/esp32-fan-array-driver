@@ -39,6 +39,13 @@ jobs:
             tests/test_fan_hub_spi_endpoint.c \
             -o "$RUNNER_TEMP/fan-hub-spi-endpoint-test"
           "$RUNNER_TEMP/fan-hub-spi-endpoint-test"
+      - name: Compile strict native tach count tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -Icomponents/fan_tach/include \
+            tests/test_fan_tach_count.c \
+            -o "$RUNNER_TEMP/fan-tach-count-test"
+          "$RUNNER_TEMP/fan-tach-count-test"
   host-audio-analysis:
     runs-on: ubuntu-24.04
     strategy:

@@ -33,6 +33,10 @@ typedef struct {
  */
 esp_err_t fan_tach_init(const fan_tach_config_t *config);
 bool fan_tach_read_edge(fan_tach_edge_t *edge);
+/* Falling edges per channel since the previous call (or since init). The
+   PCNT counters are never cleared after init, so no pulse is lost between
+   calls; exact while fewer than FAN_TACH_PCNT_HIGH_LIMIT pulses arrive between
+   calls. Not reentrant: call from one task only. */
 esp_err_t fan_tach_read_counts(int32_t counts[FAN_TACH_MAX_CHANNELS]);
 
 #ifdef __cplusplus

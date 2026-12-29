@@ -1,4 +1,5 @@
 #include "fan_tach.h"
+#include "fan_tach_count.h"
 
 #include <stdint.h>
 
@@ -20,6 +21,7 @@ static QueueHandle_t s_edge_queue;
 static pcnt_unit_handle_t s_units[FAN_TACH_MAX_CHANNELS];
 static pcnt_channel_handle_t s_channels[FAN_TACH_MAX_CHANNELS];
 static uint32_t s_edge_indices[FAN_TACH_MAX_CHANNELS];
+static int32_t s_last_counts[FAN_TACH_MAX_CHANNELS];
 static uint64_t s_last_edge_us[FAN_TACH_MAX_CHANNELS];
 static bool s_have_last_edge[FAN_TACH_MAX_CHANNELS];
 static uint32_t s_minimum_edge_interval_us;
@@ -116,7 +118,7 @@ esp_err_t fan_tach_init(const fan_tach_config_t *config)
     for (uint8_t channel = 0; channel < config->channel_count; ++channel) {
         const pcnt_unit_config_t unit_config = {
             .low_limit = -1,
-            .high_limit = 32767,
+            .high_limit = FAN_TACH_PCNT_HIGH_LIMIT,
             .intr_priority = 0,
             .flags = {.accum_count = 0}
         };
@@ -223,11 +225,12 @@ esp_err_t fan_tach_read_counts(
         if (error != ESP_OK) {
             return error;
         }
-        counts[channel] = (int32_t)count;
-        error = pcnt_unit_clear_count(s_units[channel]);
-        if (error != ESP_OK) {
-            return error;
-        }
+        /* Never clear the counter here: pulses arriving between a read and a
+           clear would be lost. Report the change since the previous read;
+           the hardware counter wraps to zero at its high limit. */
+        counts[channel] = fan_tach_count_delta(
+            (int32_t)count, s_last_counts[channel], FAN_TACH_PCNT_HIGH_LIMIT);
+        s_last_counts[channel] = (int32_t)count;
     }
     return ESP_OK;
 }
