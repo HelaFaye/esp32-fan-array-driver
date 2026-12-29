@@ -23,6 +23,17 @@ jobs:
             components/fan_controller/fan_controller.c tests/test_fan_controller.c \
             -o "$RUNNER_TEMP/fan-controller-test"
           "$RUNNER_TEMP/fan-controller-test"
+      - name: Controller parity with the MI50 digital twin trace
+        # Replays the twin's controller trace (vendored, SHA-256 pinned; see
+        # tests/fixtures/twin/SOURCE) into fan_controller_*. The firmware
+        # defines this behaviour; the twin follows it.
+        run: |
+          python3 tests/gen_controller_parity.py --check
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -Icomponents/fan_controller/include -Itests \
+            components/fan_controller/fan_controller.c tests/test_controller_parity.c \
+            -lm -o "$RUNNER_TEMP/controller-parity-test"
+          "$RUNNER_TEMP/controller-parity-test"
       - name: Compile strict native fan-hub SPI codec tests
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic \
