@@ -210,9 +210,174 @@ static void test_tach_timeout_recovery_and_watchdog(void)
           "update-gap watchdog latches");
     CHECK(fan_controller_step(&f, 750000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
           "watchdog remains latched");
-    CHECK(fan_controller_set_target(&f, 2500u, 750000u) == 0, "new setpoint resets watchdog");
+    CHECK(fan_controller_set_target(&f, 2500u, 750000u) == 0, "setpoint accepted while latched");
+    CHECK(fan_controller_step(&f, 760000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "new setpoint does not clear the watchdog latch");
+    CHECK(f.config.target_rpm == 2500u, "setpoint stored while latched");
+    CHECK(fan_controller_clear_watchdog(&f, 770000u) == 1, "local clear releases the latch");
     CHECK(fan_controller_step(&f, 800000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
-          "controller restarts");
+          "controller restarts after local clear");
+    CHECK(fan_controller_clear_watchdog(&f, 810000u) == 0, "clear without a latch is a no-op");
+    CHECK(fan_controller_clear_watchdog(&f, 1000u) == -1, "clear rejects time regression");
+    CHECK(fan_controller_clear_watchdog(NULL, 820000u) == -1, "clear rejects NULL");
+}
+
+static void test_watchdog_auto_recovery(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    bool stayed_latched = true;
+
+    c.watchdog_recovery_hold_us = 100000u;
+    c.watchdog_max_auto_recoveries = 0u;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "recovery hold without a recovery budget is rejected");
+    c.watchdog_recovery_hold_us = 0u;
+    c.watchdog_max_auto_recoveries = 1u;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "recovery budget without a hold is rejected");
+
+    /* Default 0/0 keeps the latch until a local clear or reset. */
+    c = config();
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "default watchdog controller initializes");
+    CHECK(fan_controller_step(&f, 50000u, &o) == 0, "default normal step");
+    CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "default watchdog latches");
+    for (uint64_t t = 701000u; t <= 3000000u; t += 1000u) {
+        if (fan_controller_step(&f, t, &o) != 0 || o.status != FAN_CONTROLLER_WATCHDOG) {
+            stayed_latched = false;
+        }
+    }
+    CHECK(stayed_latched, "default configuration keeps the watchdog latch permanent");
+
+    /* Opt-in recovery after an on-schedule hold, bounded by a budget. */
+    c.watchdog_recovery_hold_us = 100000u;
+    c.watchdog_max_auto_recoveries = 1u;
+    CHECK(fan_controller_validate_config(&c) == 0, "matched recovery hold and budget accepted");
+    CHECK(fan_controller_init(&f, &c, 0u) == 0, "recovering watchdog controller initializes");
+    CHECK(fan_controller_step(&f, 50000u, &o) == 0, "recovering normal step");
+    CHECK(fan_controller_step(&f, 700000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "update-gap watchdog latches with recovery enabled");
+    CHECK(fan_controller_step(&f, 750000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG &&
+          o.commanded_duty_bp == c.fail_safe_duty_bp,
+          "latch and fallback hold until the on-schedule hold elapses");
+    CHECK(fan_controller_step(&f, 1300000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a late step while latched keeps the latch");
+    CHECK(fan_controller_step(&f, 1350000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a late step restarts the on-schedule hold");
+    CHECK(fan_controller_step(&f, 1400000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "latch clears after a full on-schedule hold");
+    CHECK(o.commanded_duty_bp == c.startup_duty_bp,
+          "automatic recovery goes straight to startup duty without a 0% stagger gap");
+    CHECK(f.watchdog_auto_recoveries == 1u, "automatic recovery is counted");
+    CHECK(fan_controller_step(&f, 2000000u, &o) == 0 && o.status == FAN_CONTROLLER_WATCHDOG,
+          "a second update gap latches again");
+    CHECK(fan_controller_step(&f, 2100000u, &o) == 0 &&
+          fan_controller_step(&f, 2200000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_WATCHDOG,
+          "an exhausted recovery budget keeps the latch");
+    CHECK(fan_controller_clear_watchdog(&f, 2200000u) == 1,
+          "local clear still releases a latch after the budget is exhausted");
+}
+
+
+static void test_edge_newer_than_step_time_is_not_a_timeout(void)
+{
+    /* The firmware loop samples now_us before draining tach edges that an ISR
+       timestamps later; an edge newer than now_us must not wrap the unsigned
+       tach age into a spurious timeout. */
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.startup_hold_us = 20000u;
+    CHECK(fan_controller_init(&f, &c, 1000u) == 0, "controller initializes");
+    CHECK(fan_controller_step(&f, 201000u, &o) == 0, "activation step");
+    CHECK(fan_controller_observe_tach_edge(&f, 100u, 210000u) == 1, "baseline edge");
+    CHECK(fan_controller_observe_tach_edge(&f, 102u, 235000u) == 1, "first interval");
+    CHECK(fan_controller_observe_tach_edge(&f, 104u, 260000u) == 1, "second interval");
+    CHECK(fan_controller_step(&f, 261000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING, "running");
+    CHECK(fan_controller_observe_tach_edge(&f, 106u, 285005u) == 1, "edge timestamped after the next step time");
+    CHECK(fan_controller_step(&f, 285000u, &o) == 0, "step with older now_us succeeds");
+    CHECK(o.status == FAN_CONTROLLER_RUNNING, "running fan is not declared tach-timed-out");
+
+    fan_controller_t s;
+    CHECK(fan_controller_init(&s, &c, 1000u) == 0, "second controller initializes");
+    CHECK(fan_controller_step(&s, 201000u, &o) == 0, "second activation step");
+    CHECK(fan_controller_observe_tach_edge(&s, 100u, 210000u) == 1, "starting baseline edge");
+    CHECK(fan_controller_observe_tach_edge(&s, 102u, 235010u) == 1, "starting interval newer than step");
+    CHECK(fan_controller_step(&s, 235000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "starting fan is not declared tach-timed-out");
+}
+
+static void running_fan(fan_controller_t *f, fan_controller_output_t *o)
+{
+    fan_controller_config_t c = config();
+    c.startup_hold_us = 20000u;
+    (void)fan_controller_init(f, &c, 1000u);
+    (void)fan_controller_step(f, 201000u, o);
+    (void)fan_controller_observe_tach_edge(f, 100u, 210000u);
+    (void)fan_controller_observe_tach_edge(f, 102u, 235000u);
+    (void)fan_controller_observe_tach_edge(f, 104u, 260000u);
+    (void)fan_controller_step(f, 261000u, o);
+}
+
+static void test_retarget_is_bumpless(void)
+{
+    fan_controller_t f;
+    fan_controller_output_t o;
+
+    running_fan(&f, &o);
+    CHECK(o.status == FAN_CONTROLLER_RUNNING, "fixture fan is running");
+    (void)fan_controller_observe_tach_edge(&f, 106u, 285000u);
+    CHECK(fan_controller_step(&f, 286000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING,
+          "running PI step");
+    const uint16_t duty_before = o.commanded_duty_bp;
+    const int32_t integral_before = f.integral_duty_bp;
+    fan_controller_t unchanged = f;
+    fan_controller_output_t unchanged_o;
+    CHECK(fan_controller_set_target(&f, 2600u, 287000u) == 0, "running fan accepts new target");
+    CHECK(f.status == FAN_CONTROLLER_RUNNING && f.commanded_duty_bp == duty_before &&
+          f.integral_duty_bp == integral_before && f.have_tach_baseline,
+          "retarget keeps running state, duty, integral and tach baseline");
+    CHECK(fan_controller_step(&f, 288000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING &&
+          o.target_rpm == 2600u, "next step stays running at the new target");
+    CHECK(fan_controller_step(&unchanged, 288000u, &unchanged_o) == 0 &&
+          o.commanded_duty_bp >= unchanged_o.commanded_duty_bp,
+          "higher target commands at least the duty of an unchanged controller");
+    CHECK(o.commanded_duty_bp + 20u >= duty_before && o.commanded_duty_bp <= duty_before + 20u,
+          "duty change across the retarget is slew limited");
+    CHECK(fan_controller_observe_tach_edge(&f, 108u, 310000u) == 1 && f.measured_rpm == 2400u,
+          "tach baseline survives retarget");
+
+    running_fan(&f, &o);
+    CHECK(fan_controller_set_target(&f, 0u, 262000u) == 0 &&
+          fan_controller_step(&f, 263000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_OFF && o.commanded_duty_bp == 0u,
+          "zero target still turns the fan off");
+    CHECK(fan_controller_set_target(&f, 2400u, 264000u) == 0 &&
+          fan_controller_step(&f, 265000u, &o) == 0 && o.status == FAN_CONTROLLER_OFF,
+          "start from zero waits out the startup delay");
+    CHECK(fan_controller_step(&f, 465000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "start from zero repeats startup qualification");
+
+    fan_controller_config_t c = config();
+    CHECK(fan_controller_init(&f, &c, 0u) == 0 &&
+          fan_controller_step(&f, 210000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING,
+          "fan starting");
+    CHECK(fan_controller_set_target(&f, 2000u, 220000u) == 0 &&
+          fan_controller_step(&f, 221000u, &o) == 0 && o.status == FAN_CONTROLLER_STARTING &&
+          o.commanded_duty_bp == c.startup_duty_bp,
+          "retarget during startup keeps the startup boost");
+    for (uint64_t t = 300000u; t <= 1800000u; t += 100000u) {
+        (void)fan_controller_step(&f, t, &o);
+    }
+    CHECK(o.status == FAN_CONTROLLER_TACH_TIMEOUT, "startup without tach times out");
+    CHECK(fan_controller_set_target(&f, 2400u, 1801000u) == 0 &&
+          fan_controller_step(&f, 1802000u, &o) == 0 &&
+          o.status == FAN_CONTROLLER_TACH_TIMEOUT && o.commanded_duty_bp == c.fail_safe_duty_bp,
+          "new setpoint does not clear a tach timeout");
+    CHECK(fan_controller_set_target(&f, 200u, 1803000u) == -1, "below-minimum target rejected");
 }
 
 int main(void)
@@ -224,6 +389,9 @@ int main(void)
     test_phase_modulo_and_blade_pitch_guard();
     test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
+    test_watchdog_auto_recovery();
+    test_retarget_is_bumpless();
+    test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {
         fprintf(stderr, "%u controller tests failed\n", failures);
         return 1;

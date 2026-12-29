@@ -1,0 +1,3 @@
+# QEMU/CI FIXTURE ONLY: adds the Task Watchdog self-test hang on top of
+# qemu/sdkconfig.controller-fixture. NEVER FLASH TO HARDWARE.
+CONFIG_FAN_CONTROLLER_TWDT_SELFTEST_HANG=y

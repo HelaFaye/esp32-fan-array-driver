@@ -14,6 +14,19 @@
 #endif
 
 #if CONFIG_FAN_PWM_OUTPUT_ENABLE
+/* ESP-IDF omits disabled bool options from sdkconfig.h, so a disabled option
+   cannot be used as a value. Map each one to an explicit 0/1 here. */
+#if CONFIG_FAN_PWM_INVERT_OUTPUT
+#define FAN_MCPWM_INVERT_OUTPUT 1u
+#else
+#define FAN_MCPWM_INVERT_OUTPUT 0u
+#endif
+#if CONFIG_FAN_PWM_OPEN_DRAIN
+#define FAN_MCPWM_OPEN_DRAIN 1u
+#else
+#define FAN_MCPWM_OPEN_DRAIN 0u
+#endif
+
 typedef struct {
     mcpwm_timer_handle_t timer;
     mcpwm_oper_handle_t oper;
@@ -183,9 +196,9 @@ static esp_err_t create_channel(uint8_t channel)
     const mcpwm_generator_config_t generator_config = {
         .gen_gpio_num = channel_gpio(channel),
         .flags = {
-            .invert_pwm = CONFIG_FAN_PWM_INVERT_OUTPUT,
+            .invert_pwm = FAN_MCPWM_INVERT_OUTPUT,
             .io_loop_back = 0,
-            .io_od_mode = CONFIG_FAN_PWM_OPEN_DRAIN,
+            .io_od_mode = FAN_MCPWM_OPEN_DRAIN,
             .pull_up = 0,
             .pull_down = 0
         }

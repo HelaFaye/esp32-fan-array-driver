@@ -7,6 +7,14 @@
 #define US_PER_SECOND UINT64_C(1000000)
 #define US_PER_MINUTE UINT64_C(60000000)
 
+/* Elapsed time that saturates at zero. Tach timestamps come from an ISR and
+   can be newer than the now_us a caller samples before draining its queue;
+   plain unsigned subtraction would wrap and fake an enormous age. */
+static uint64_t elapsed_since(uint64_t now_us, uint64_t then_us)
+{
+    return now_us > then_us ? now_us - then_us : 0u;
+}
+
 static bool duty_ok(uint16_t duty)
 {
     return duty > 0u && duty <= FAN_CONTROLLER_HW_DUTY_MAX_BP;
@@ -46,7 +54,9 @@ int fan_controller_validate_config(const fan_controller_config_t *config)
         config->watchdog_timeout_us <= config->update_interval_us ||
         config->startup_timeout_us < config->startup_hold_us ||
         config->integral_limit_bp > INT16_MAX ||
-        config->maximum_duty_slew_bp_per_s == 0u) {
+        config->maximum_duty_slew_bp_per_s == 0u ||
+        (config->watchdog_recovery_hold_us == 0u) !=
+            (config->watchdog_max_auto_recoveries == 0u)) {
         return -1;
     }
 
@@ -359,6 +369,39 @@ static void run_pi(
     controller->commanded_duty_bp = (uint16_t)raw_duty;
 }
 
+static void restart_controller(fan_controller_t *controller, uint64_t now_us);
+
+/* Called on each step while the watchdog is latched. Returns true when the
+ * latch was cleared automatically and the controller restarted. */
+static bool watchdog_auto_recovered(
+    fan_controller_t *controller,
+    uint64_t now_us,
+    uint64_t elapsed_us)
+{
+    const fan_controller_config_t *config = &controller->config;
+
+    if (elapsed_us > config->watchdog_timeout_us) {
+        /* Still missing deadlines: the on-schedule hold starts over. */
+        controller->watchdog_on_time_since_us = now_us;
+        return false;
+    }
+    if (config->watchdog_recovery_hold_us == 0u ||
+        controller->watchdog_auto_recoveries >=
+            config->watchdog_max_auto_recoveries ||
+        elapsed_since(now_us, controller->watchdog_on_time_since_us) <
+            config->watchdog_recovery_hold_us) {
+        return false;
+    }
+
+    ++controller->watchdog_auto_recoveries;
+    controller->watchdog_latched = false;
+    restart_controller(controller, now_us);
+    /* The fan is already spinning at the fallback duty, so skip the startup
+     * stagger slot: waiting in it would drop the output to 0%. */
+    controller->activation_time_us = now_us;
+    return true;
+}
+
 int fan_controller_step(
     fan_controller_t *controller,
     uint64_t now_us,
@@ -374,7 +417,8 @@ int fan_controller_step(
         now_us - controller->last_step_time_us;
     controller->last_step_time_us = now_us;
 
-    if (controller->watchdog_latched) {
+    if (controller->watchdog_latched &&
+        !watchdog_auto_recovered(controller, now_us, elapsed_us)) {
         set_fail_safe(controller, FAN_CONTROLLER_WATCHDOG);
         fill_output(controller, output);
         return 0;
@@ -382,6 +426,7 @@ int fan_controller_step(
 
     if (elapsed_us > controller->config.watchdog_timeout_us) {
         controller->watchdog_latched = true;
+        controller->watchdog_on_time_since_us = now_us;
         set_fail_safe(controller, FAN_CONTROLLER_WATCHDOG);
         fill_output(controller, output);
         return 0;
@@ -429,11 +474,11 @@ int fan_controller_step(
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
             controller->stable_tach_intervals >= 2u &&
-            now_us - controller->spinup_detected_time_us >=
+            elapsed_since(now_us, controller->spinup_detected_time_us) >=
                 controller->config.recovery_hold_us;
 
         if (controller->have_tach_baseline &&
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -442,7 +487,7 @@ int fan_controller_step(
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
             controller->slew_remainder = 0u;
-        } else if (now_us - controller->recovery_started_time_us >
+        } else if (elapsed_since(now_us, controller->recovery_started_time_us) >
                    controller->config.startup_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -462,11 +507,11 @@ int fan_controller_step(
                 controller->config.minimum_stable_rpm &&
             controller->have_spinup_detection &&
             controller->stable_tach_intervals >= 2u &&
-            now_us - controller->spinup_detected_time_us >=
+            elapsed_since(now_us, controller->spinup_detected_time_us) >=
                 controller->config.startup_hold_us;
 
         if (controller->have_spinup_detection &&
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -490,7 +535,7 @@ int fan_controller_step(
 
     if (controller->status == FAN_CONTROLLER_RUNNING) {
         if (!controller->measured_rpm_valid ||
-            now_us - controller->last_tach_time_us >
+            elapsed_since(now_us, controller->last_tach_time_us) >
                 controller->config.tach_timeout_us) {
             set_fail_safe(controller, FAN_CONTROLLER_TACH_TIMEOUT);
             fill_output(controller, output);
@@ -502,6 +547,29 @@ int fan_controller_step(
 
     fill_output(controller, output);
     return 0;
+}
+
+static void restart_controller(fan_controller_t *controller, uint64_t now_us)
+{
+    controller->status = FAN_CONTROLLER_OFF;
+    controller->commanded_duty_bp = 0u;
+    controller->integral_duty_bp = 0;
+    controller->measured_rpm = 0u;
+    controller->measured_rpm_valid = false;
+    controller->phase_error_us = 0;
+    controller->phase_error_valid = false;
+    controller->have_tach_baseline = false;
+    controller->have_spinup_detection = false;
+    controller->stable_tach_intervals = 0u;
+    controller->output_saturated = false;
+    controller->slew_remainder = 0u;
+    controller->activation_time_us =
+        now_us + controller->config.startup_delay_us;
+    controller->last_step_time_us = now_us;
+    controller->last_tach_time_us = 0u;
+    controller->spinup_detected_time_us = 0u;
+    controller->recovery_started_time_us = 0u;
+    controller->last_edge_index = 0u;
 }
 
 int fan_controller_set_target(
@@ -518,26 +586,48 @@ int fan_controller_set_target(
         return -1;
     }
 
+    const uint32_t previous_target_rpm = controller->config.target_rpm;
     controller->config.target_rpm = target_rpm;
-    controller->status = FAN_CONTROLLER_OFF;
-    controller->commanded_duty_bp = 0u;
-    controller->integral_duty_bp = 0;
-    controller->measured_rpm = 0u;
-    controller->measured_rpm_valid = false;
-    controller->phase_error_us = 0;
-    controller->phase_error_valid = false;
-    controller->have_tach_baseline = false;
-    controller->have_spinup_detection = false;
-    controller->stable_tach_intervals = 0u;
-    controller->watchdog_latched = false;
-    controller->output_saturated = false;
-    controller->slew_remainder = 0u;
-    controller->activation_time_us =
-        now_us + controller->config.startup_delay_us;
-    controller->last_step_time_us = now_us;
-    controller->last_tach_time_us = 0u;
-    controller->spinup_detected_time_us = 0u;
-    controller->recovery_started_time_us = 0u;
-    controller->last_edge_index = 0u;
+
+    /* A latched watchdog is a local fault: a new setpoint is stored but must
+     * not clear the latch or leave the fail-safe output. */
+    if (controller->watchdog_latched) {
+        return 0;
+    }
+
+    /* Retargeting an active fan is bumpless: state, duty, integral, tach
+     * baseline, startup qualification and any pending stagger slot are kept,
+     * and the PI loop with its slew limit moves to the new target. A tach
+     * timeout is likewise not cleared by a setpoint; it recovers on tach
+     * edges. The phase error is relative to the old target period, so it is
+     * invalidated until the next edge. Only a change from or to zero
+     * restarts the startup sequence. */
+    if (previous_target_rpm != 0u && target_rpm != 0u) {
+        if (target_rpm != previous_target_rpm) {
+            controller->phase_error_valid = false;
+            controller->phase_error_us = 0;
+        }
+        return 0;
+    }
+
+    restart_controller(controller, now_us);
     return 0;
+}
+
+int fan_controller_clear_watchdog(
+    fan_controller_t *controller,
+    uint64_t now_us)
+{
+    if (controller == NULL ||
+        now_us < controller->last_step_time_us ||
+        UINT64_MAX - now_us < controller->config.startup_delay_us) {
+        return -1;
+    }
+    if (!controller->watchdog_latched) {
+        return 0;
+    }
+
+    controller->watchdog_latched = false;
+    restart_controller(controller, now_us);
+    return 1;
 }
