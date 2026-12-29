@@ -86,6 +86,10 @@ typedef struct {
     uint64_t watchdog_on_time_since_us;
     uint32_t watchdog_auto_recoveries;
     uint64_t slew_remainder;
+    /* Integral increment carried between steps, in units of
+     * 1 / (Q16_ONE * US_PER_SECOND) bp, so increments under 1 bp per step
+     * (a 1 ms loop) accumulate instead of truncating to zero. */
+    int64_t integral_remainder;
     uint32_t accepted_tach_intervals;
     uint32_t rejected_tach_edges;
 } fan_controller_t;

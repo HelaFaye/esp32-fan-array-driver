@@ -1,5 +1,6 @@
 #include "fan_controller.h"
 #include <stdio.h>
+#include <stdint.h>
 
 static unsigned failures;
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL: %s (line %d)\n", m, __LINE__); ++failures; } } while (0)
@@ -380,6 +381,61 @@ static void test_retarget_is_bumpless(void)
     CHECK(fan_controller_set_target(&f, 200u, 1803000u) == -1, "below-minimum target rejected");
 }
 
+/* At the V1 1 ms loop an integral increment is far below 1 bp per step; it
+ * must accumulate across steps rather than truncate to zero. */
+static int32_t integral_after_steady_error(uint32_t measured_rpm, uint64_t *running_us)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+    c.maximum_rpm = 1200u;
+    c.target_rpm = 700u;
+    c.feed_forward_duty_bp = 5500u;
+    c.kp_duty_bp_per_full_scale_error = 5000u;
+    c.ki_duty_bp_per_full_scale_error_s = 3000u;
+    c.update_interval_us = 1000u;
+    c.startup_delay_us = 0u;
+    c.startup_hold_us = 0u;
+    if (fan_controller_init(&f, &c, 0u) != 0) {
+        return INT32_MIN;
+    }
+    const uint64_t period_us = 30000000u / measured_rpm;   /* 2 PPR */
+    uint64_t next_edge_us = 500u;
+    uint32_t edge = 0u;
+    uint64_t running_since = 0u;
+    for (uint64_t t = 1000u; t <= 2000000u; t += 1000u) {
+        while (next_edge_us <= t) {
+            (void)fan_controller_observe_tach_edge(&f, edge++, next_edge_us);
+            next_edge_us += period_us;
+        }
+        (void)fan_controller_step(&f, t, &o);
+        if (o.status == FAN_CONTROLLER_RUNNING && running_since == 0u) {
+            running_since = t;
+        }
+    }
+    *running_us = 2000000u - running_since + 1000u;   /* steps integrated */
+    return o.status == FAN_CONTROLLER_RUNNING ? o.integral_duty_bp : INT32_MIN;
+}
+
+static void test_integral_accumulates_at_1ms(void)
+{
+    uint64_t running_us = 0u;
+    /* error_q16 = trunc(+-100 * 65536 / 1200) = +-5461 */
+    const int32_t up = integral_after_steady_error(600u, &running_us);
+    const int64_t expected_up =
+        (int64_t)3000 * 5461 * (int64_t)running_us / ((int64_t)65536 * 1000000);
+    CHECK(up != INT32_MIN, "fan reaches RUNNING at a 1 ms loop");
+    CHECK(running_us > 1500000u, "most of the 2 s run is integrated");
+    CHECK(up >= expected_up - 1 && up <= expected_up + 1,
+          "positive error integrates exactly at 1 ms steps (not truncated to 0)");
+
+    const int32_t down = integral_after_steady_error(800u, &running_us);
+    const int64_t expected_down =
+        -((int64_t)3000 * 5461 * (int64_t)running_us / ((int64_t)65536 * 1000000));
+    CHECK(down >= expected_down - 1 && down <= expected_down + 1,
+          "negative error integrates exactly at 1 ms steps");
+}
+
 int main(void)
 {
     test_startup_stagger_and_rpm();
@@ -391,6 +447,7 @@ int main(void)
     test_tach_timeout_recovery_and_watchdog();
     test_watchdog_auto_recovery();
     test_retarget_is_bumpless();
+    test_integral_accumulates_at_1ms();
     test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {
         fprintf(stderr, "%u controller tests failed\n", failures);

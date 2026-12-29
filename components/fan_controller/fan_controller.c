@@ -294,10 +294,18 @@ static void run_pi(
         error_q16 += phase_adjust_q16;
     }
 
+    /* Integrate exactly: carry the division remainder to the next step.
+     * C99 division truncates toward zero and the remainder takes the
+     * numerator's sign, so delta + remainder / denominator is exact. */
+    const int64_t integral_denominator = Q16_ONE * (int64_t)US_PER_SECOND;
+    const int64_t integral_numerator =
+        (int64_t)controller->config.ki_duty_bp_per_full_scale_error_s *
+        error_q16 * (int64_t)elapsed_us +
+        controller->integral_remainder;
     const int64_t integral_delta =
-        ((int64_t)controller->config.ki_duty_bp_per_full_scale_error_s *
-         error_q16 * (int64_t)elapsed_us) /
-        (Q16_ONE * (int64_t)US_PER_SECOND);
+        integral_numerator / integral_denominator;
+    int64_t integral_remainder =
+        integral_numerator % integral_denominator;
     const int64_t integral_limit =
         controller->config.integral_limit_bp;
     int64_t proposed_integral =
@@ -309,8 +317,10 @@ static void run_pi(
 
     if (proposed_integral > integral_limit) {
         proposed_integral = integral_limit;
+        integral_remainder = 0;
     } else if (proposed_integral < -integral_limit) {
         proposed_integral = -integral_limit;
+        integral_remainder = 0;
     }
 
     raw_duty =
@@ -322,12 +332,15 @@ static void run_pi(
         (raw_duty < controller->config.minimum_running_duty_bp &&
          error_q16 < 0)) {
         proposed_integral = controller->integral_duty_bp;
+        /* Frozen: this step's increment, fractional part included, is dropped. */
+        integral_remainder = controller->integral_remainder;
         raw_duty =
             (int64_t)controller->config.feed_forward_duty_bp +
             proportional + proposed_integral;
     }
 
     controller->integral_duty_bp = (int32_t)proposed_integral;
+    controller->integral_remainder = integral_remainder;
     controller->output_saturated =
         raw_duty > FAN_CONTROLLER_HW_DUTY_MAX_BP ||
         raw_duty < controller->config.minimum_running_duty_bp;
@@ -436,6 +449,7 @@ int fan_controller_step(
         controller->status = FAN_CONTROLLER_OFF;
         controller->commanded_duty_bp = 0u;
         controller->integral_duty_bp = 0;
+        controller->integral_remainder = 0;
         controller->measured_rpm_valid = false;
         controller->phase_error_valid = false;
         controller->output_saturated = false;
@@ -486,6 +500,7 @@ int fan_controller_step(
         } else if (recovered) {
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
+            controller->integral_remainder = 0;
             controller->slew_remainder = 0u;
         } else if (elapsed_since(now_us, controller->recovery_started_time_us) >
                    controller->config.startup_timeout_us) {
@@ -519,6 +534,7 @@ int fan_controller_step(
         } else if (started) {
             controller->status = FAN_CONTROLLER_RUNNING;
             controller->integral_duty_bp = 0;
+            controller->integral_remainder = 0;
             controller->slew_remainder = 0u;
         } else if (activation_elapsed_us >
                    controller->config.startup_timeout_us) {
@@ -554,6 +570,7 @@ static void restart_controller(fan_controller_t *controller, uint64_t now_us)
     controller->status = FAN_CONTROLLER_OFF;
     controller->commanded_duty_bp = 0u;
     controller->integral_duty_bp = 0;
+    controller->integral_remainder = 0;
     controller->measured_rpm = 0u;
     controller->measured_rpm_valid = false;
     controller->phase_error_us = 0;
