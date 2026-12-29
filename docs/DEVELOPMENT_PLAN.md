@@ -4,7 +4,7 @@ _Last updated: 2026-12-01_
 
 ## Governing project direction
 
-The full MI50 cooling project remains simulator-first. Firmware is downstream M6 hardware integration and must implement the simulator/system handoff's model contracts. This branch is an owner-directed firmware substage; it does not move hardware ahead of the simulator's airflow, frequency-domain acoustics, thermal modeling or browser workbench.
+The full MI50 cooling project remains simulator-first. Firmware is downstream M6 hardware integration and must implement the simulator/system handoff's model contracts. For the per-fan RPM controller the direction is reversed: this firmware defines the behaviour, the MI50 twin's Python and browser controllers follow it, and CI replays the twin's generated parity trace (`tests/fixtures/twin/`, SHA-256 pinned) into `fan_controller_*` (issue #7). This branch is an owner-directed firmware substage; it does not move hardware ahead of the simulator's airflow, frequency-domain acoustics, thermal modeling or browser workbench.
 
 The firmware plan must distinguish three different kinds of evidence:
 - **Implemented and CI-verified:** source, native tests, ESP-IDF compilation and emulator boot.

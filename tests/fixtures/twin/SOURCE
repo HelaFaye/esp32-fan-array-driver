@@ -1,0 +1,6 @@
+repository: https://github.com/HelaFaye/mi50-duct_shroud-sim-
+path: tests/fixtures/fan_controller_v1_parity.json
+commit: 7ee055a9482937eb5d522a63e917c1395a754552 (branch feat/twin-firmware-controller-contract, PR HelaFaye/mi50-duct_shroud-sim-#9)
+generator: scripts/generate_fan_controller_parity.py (Python reference controller)
+sha256: c84891abd05037889c0abf77a14a56be676a2242b0d68378e8fab487d0b7b931
+licence: same repository owner; synthetic software trace, no measured data
