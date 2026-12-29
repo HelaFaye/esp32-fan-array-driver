@@ -326,8 +326,36 @@ static void expiry_and_revoke(void)
           "expiry restores standalone targets");
     CHECK(effect.lease_state_changed, "expiry is reported to transport");
 
+    /* Per the protocol spec only a nonzero target needs a lease; releasing a
+       channel to its standalone target does not. */
+    memset(targets, 0, sizeof(targets));
+    targets[0] = 0x01u;
+    make_request(FAN_HUB_SPI_OP_SET_TARGETS, 3u, targets, sizeof(targets), request);
+    CHECK(
+        fan_hub_spi_endpoint_process(
+            &endpoint, request, UINT64_C(1600000), UINT64_C(1600100),
+            NULL, response, &effect) == 0,
+        "release without lease dispatch");
+    CHECK(response_status(response, &decoded) == FAN_HUB_SPI_STATUS_OK,
+          "zero-target release accepted without a lease");
+    CHECK(effect.target_update_mask == 0u && endpoint.effective_target_rpm[0] == 1800u,
+          "release without lease keeps the standalone target");
+
+    targets[0] = 0x03u;
+    put_le32(&targets[8], 1600u);
+    make_request(FAN_HUB_SPI_OP_SET_TARGETS, 4u, targets, sizeof(targets), request);
+    CHECK(
+        fan_hub_spi_endpoint_process(
+            &endpoint, request, UINT64_C(1700000), UINT64_C(1700100),
+            NULL, response, &effect) == 0,
+        "mixed release and target without lease dispatch");
+    CHECK(response_status(response, &decoded) == FAN_HUB_SPI_STATUS_NO_LEASE,
+          "any nonzero target still requires a lease");
+    CHECK(effect.target_update_mask == 0u && endpoint.remote_override_mask == 0u,
+          "rejected mixed request changes nothing");
+
     memset(lease, 0, sizeof(lease));
-    make_request(FAN_HUB_SPI_OP_SET_LEASE, 3u, lease, sizeof(lease), request);
+    make_request(FAN_HUB_SPI_OP_SET_LEASE, 5u, lease, sizeof(lease), request);
     CHECK(
         fan_hub_spi_endpoint_process(
             &endpoint, request, UINT64_C(2000000), UINT64_C(2000100),

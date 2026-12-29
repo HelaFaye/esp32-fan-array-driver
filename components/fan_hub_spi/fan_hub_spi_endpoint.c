@@ -225,7 +225,16 @@ static fan_hub_spi_status_t dispatch_set_targets(
     if ((endpoint->config.capabilities & FAN_HUB_SPI_CAP_SET_TARGETS) == 0u) {
         return FAN_HUB_SPI_STATUS_UNSUPPORTED;
     }
-    if (!endpoint->lease_active || now_us >= endpoint->lease_expires_at_us) {
+    /* Only a nonzero target needs a lease (FAN_HUB_SPI_PROTOCOL.md, SET_TARGETS).
+       Releasing a channel to its standalone target is always allowed. */
+    bool any_nonzero_target = false;
+    for (uint8_t channel = 0u; channel < FAN_HUB_SPI_CHANNELS; ++channel) {
+        if (read_le32(&request->payload[4u + (size_t)channel * 4u]) != 0u) {
+            any_nonzero_target = true;
+        }
+    }
+    if (any_nonzero_target &&
+        (!endpoint->lease_active || now_us >= endpoint->lease_expires_at_us)) {
         return FAN_HUB_SPI_STATUS_NO_LEASE;
     }
 
