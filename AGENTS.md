@@ -93,3 +93,15 @@ This branch contains the four-port fan controller, timestamped tach capture, per
 - Treat MIDI as notes mapped to target blade-pass frequency/RPM, and WAV as a reduced pitch/rhythm/envelope score. It is sonification, not sample-accurate PCM playback. Do not add a speaker/DAC/codec as the primary output path.
 - Do not lower four-wire PWM carrier frequency or PWM the fan's supply rail to create notes. Follow the Intel four-wire fan specification and the exact fan manufacturer's limits; use measured, per-fan RPM/acoustic calibration.
 - Keep all physical acoustic, electrical, tach accuracy, thermal response, and failure behavior claims pending until recorded on the exact board/fan setup. Extend deterministic tests in existing CI; actual fan/logic-analyzer/microphone measurements are separate evidence.
+
+## Branch-specific work focus: fan acoustic capture and analysis tools
+
+This branch adds read-only acoustic/RPM/PWM capture analysis. The tool analyzes recordings; it does not control a fan or establish that a fan can safely reproduce audio.
+
+- Read `docs/FAN_AUDIO_CAPTURE_TOOL.md`, `docs/FAN_PWM_AUDIO_RESEARCH.md`, and the relevant capture-tool tests before changing the analyzer.
+- Keep microphone WAV time-zero synchronized with the RPM or PWM log. Reject non-monotonic timestamps and refuse to extrapolate outside the measured log range. Prefer tach-derived actual RPM over commanded setpoints and clearly label caller-supplied fixed RPM as such.
+- Keep blade-pass frequency (blade count × measured RPM / 60), harmonics, PWM modulation peaks, commanded PWM carrier, and any inferred note/pitch as distinct measurements or interpretations. A microphone spectral peak is not by itself proof that the fan generated the expected mechanism.
+- Preserve source capture immutability, hash and capture metadata, sample rate/channel/PCM details, microphone position/gain, tach calibration, fan model, ambient noise and test configuration. Never commit user recordings or copyrighted media; synthetic fixtures should be used in CI.
+- The documented tool status is host-side analysis only with no repository-recorded physical fan capture. Do not present its output as measured fan acoustics until an actual capture and independent setup are recorded.
+- Four-wire fan PWM is not an audio input. Preserve the research decision not to lower the carrier outside the exact manufacturer's specified range or PWM the 12 V supply. Do not add a speaker/DAC/amp as a substitute for the requested fan-generated sound path.
+- Extend the existing CI workflow with deterministic WAV/CSV fixtures and analysis tests; no live microphone or fan is required in routine CI.
