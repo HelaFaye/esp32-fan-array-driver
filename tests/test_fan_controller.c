@@ -222,6 +222,56 @@ static void test_tach_timeout_recovery_and_watchdog(void)
     CHECK(fan_controller_clear_watchdog(NULL, 820000u) == -1, "clear rejects NULL");
 }
 
+static void test_gain_bounds_and_overspeed_glitch(void)
+{
+    fan_controller_config_t c = config();
+    fan_controller_t f;
+    fan_controller_output_t o;
+
+    /* Gains whose worst-case fixed-point products in the PI step overflow
+       64 bits are rejected. */
+    c.ki_duty_bp_per_full_scale_error_s = UINT32_MAX;
+    c.watchdog_timeout_us = 60000000u;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "integral gain that overflows over a watchdog-length step is rejected");
+    c = config();
+    c.blade_count = 7u;
+    c.phase_kp_q16_rpm_per_us = UINT32_MAX;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "phase gain that overflows the PI products is rejected");
+    c = config();
+    c.maximum_duty_slew_bp_per_s = UINT32_MAX;
+    c.watchdog_timeout_us = UINT64_C(1) << 40;
+    CHECK(fan_controller_validate_config(&c) != 0,
+          "slew limit that overflows over a watchdog-length step is rejected");
+
+    /* The Kconfig maxima of the speed-loop gains, slew and watchdog stay valid. */
+    c = config();
+    c.kp_duty_bp_per_full_scale_error = 1000000u;
+    c.ki_duty_bp_per_full_scale_error_s = 1000000u;
+    c.maximum_duty_slew_bp_per_s = 1000000u;
+    c.watchdog_timeout_us = 60000000u;
+    CHECK(fan_controller_validate_config(&c) == 0, "Kconfig-maximum speed-loop settings accepted");
+
+    /* A tach glitch (two edges 1 us apart) reads as ~60,000,000 RPM. With
+       those gains and a step gap just under the watchdog, the unclamped
+       integral term overflowed int64. */
+    c.startup_delay_us = 0u;
+    c.startup_hold_us = 0u;
+    enter_running(&f, c);
+    CHECK(f.status == FAN_CONTROLLER_RUNNING, "glitch test fan is running");
+    CHECK(fan_controller_observe_tach_edge(&f, 6u, 59099000u) == 1, "edge before glitch");
+    CHECK(fan_controller_observe_tach_edge(&f, 8u, 59099001u) == 1, "glitch edge 1 us later");
+    CHECK(f.measured_rpm > 1000000u, "glitch reads as a huge RPM");
+    CHECK(fan_controller_step(&f, 59100000u, &o) == 0 && o.status == FAN_CONTROLLER_RUNNING,
+          "step after the glitch runs the PI loop");
+    CHECK(o.commanded_duty_bp == c.minimum_running_duty_bp,
+          "overspeed glitch drives duty to the running minimum");
+    CHECK(o.integral_duty_bp >= -(int32_t)c.integral_limit_bp &&
+          o.integral_duty_bp <= (int32_t)c.integral_limit_bp,
+          "integral stays within its limit after the glitch");
+}
+
 static void test_watchdog_auto_recovery(void)
 {
     fan_controller_config_t c = config();
@@ -390,6 +440,7 @@ int main(void)
     test_phase_feedback_direction();
     test_tach_timeout_recovery_and_watchdog();
     test_watchdog_auto_recovery();
+    test_gain_bounds_and_overspeed_glitch();
     test_retarget_is_bumpless();
     test_edge_newer_than_step_time_is_not_a_timeout();
     if (failures != 0u) {

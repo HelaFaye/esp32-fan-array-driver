@@ -85,6 +85,30 @@ int fan_controller_validate_config(const fan_controller_config_t *config)
         }
     }
 
+    /* Reject gains whose worst-case fixed-point products in run_pi() would
+       overflow. run_pi() clamps the speed error to one full scale (Q16_ONE),
+       adds at most the phase term, and runs only for steps no longer than
+       watchdog_timeout_us. The phase error is at most half a tach period at
+       the lowest allowed target (minimum_stable_rpm). */
+    const uint64_t max_phase_error_us =
+        (US_PER_MINUTE /
+         ((uint64_t)config->minimum_stable_rpm *
+          config->tach_pulses_per_revolution)) / 2u;
+    const uint64_t max_error_q16 =
+        (uint64_t)Q16_ONE +
+        ((uint64_t)config->phase_kp_q16_rpm_per_us * max_phase_error_us) /
+            config->maximum_rpm;
+    if ((config->kp_duty_bp_per_full_scale_error != 0u &&
+         max_error_q16 > (uint64_t)INT64_MAX / config->kp_duty_bp_per_full_scale_error) ||
+        (config->ki_duty_bp_per_full_scale_error_s != 0u &&
+         (max_error_q16 > (uint64_t)INT64_MAX / config->ki_duty_bp_per_full_scale_error_s ||
+          (uint64_t)config->ki_duty_bp_per_full_scale_error_s * max_error_q16 >
+              (uint64_t)INT64_MAX / config->watchdog_timeout_us)) ||
+        (uint64_t)config->maximum_duty_slew_bp_per_s >
+            (UINT64_MAX - US_PER_SECOND) / config->watchdog_timeout_us) {
+        return -1;
+    }
+
     return 0;
 }
 
@@ -278,6 +302,13 @@ static void run_pi(
     int64_t error_q16 =
         (rpm_error * Q16_ONE) /
         (int64_t)controller->config.maximum_rpm;
+    /* An overspeed beyond full scale (e.g. a tach glitch reading millions of
+       RPM) is treated as full scale. The output is already pinned at the
+       running minimum there; without the clamp the PI products below could
+       overflow. The positive side is bounded because target <= maximum_rpm. */
+    if (error_q16 < -Q16_ONE) {
+        error_q16 = -Q16_ONE;
+    }
 
     const bool phase_loop_active =
         controller->phase_error_valid &&
