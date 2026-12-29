@@ -177,6 +177,16 @@ config FAN_CONTROLLER_WATCHDOG_TIMEOUT_MS
     range 1 60000
     default 500
     depends on FAN_CONTROLLER_ENABLE
+config FAN_CONTROLLER_TWDT_SELFTEST_HANG
+    bool "Fault injection: hang the control task after 3 s (QEMU check only)"
+    default n
+    depends on FAN_CONTROLLER_ENABLE
+    help
+        Test-only. Three seconds after the control loop starts, the Core 1
+        task stops feeding the Task Watchdog and blocks forever, so
+        qemu/check_controller.py can confirm the watchdog fires, names the
+        task and panics. Never enable in a hardware build.
+
 config FAN_CONTROLLER_RECOVERY_HOLD_MS
     int "Tach recovery qualification hold (ms)"
     range 0 10000

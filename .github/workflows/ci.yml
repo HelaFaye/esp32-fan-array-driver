@@ -108,6 +108,29 @@ jobs:
         run: |
           python3 qemu/check_controller.py "$RUNNER_TEMP/fan-hub-controller-flash.bin" \
             "$RUNNER_TEMP/fan-hub-controller-run"
+      - name: Build controller hang self-test image
+        run: |
+          . "$IDF_PATH/export.sh"
+          B="$RUNNER_TEMP/build-controller-hang"
+          idf.py -B "$B" \
+            -D IDF_TARGET=esp32s3 \
+            -D SDKCONFIG="$RUNNER_TEMP/sdkconfig.controller-hang" \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;qemu/sdkconfig.controller-fixture;qemu/sdkconfig.controller-hang-fixture" \
+            build
+          esptool.py --chip esp32s3 merge_bin -o "$RUNNER_TEMP/fan-hub-controller-hang-flash.bin" \
+            --flash_mode dio --flash_size 4MB \
+            0x0 "$B/bootloader/bootloader.bin" \
+            0x8000 "$B/partition_table/partition-table.bin" \
+            0x10000 "$B/fan_array_hub.bin"
+      - name: Task Watchdog fires for a hung control task in qemu_esp32
+        # Needs qemu_esp32 patch 0045: ESP32-S3 MWDT stages take effect without
+        # CONF_UPDATE_EN. Shows the watchdog path, not pin states through reset.
+        env:
+          QEMU_XTENSA: ${{ runner.temp }}/esp-qemu/build/qemu-system-xtensa
+          QEMU_BIOS: ${{ runner.temp }}/esp-qemu/pc-bios
+        run: |
+          python3 qemu/check_controller.py "$RUNNER_TEMP/fan-hub-controller-hang-flash.bin" \
+            "$RUNNER_TEMP/fan-hub-controller-hang-run" hang
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -115,3 +138,4 @@ jobs:
           path: |
             ${{ runner.temp }}/fan-hub-run
             ${{ runner.temp }}/fan-hub-controller-run
+            ${{ runner.temp }}/fan-hub-controller-hang-run
